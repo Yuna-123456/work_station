@@ -1,0 +1,22 @@
+# 含明文 API Key 且与本项目无关的旧提示词
+工作台提示词.txt
+
+# 密钥与凭证
+.env
+.env.*
+*.key
+*.pem
+secrets.*
+
+# 缓存与依赖
+__pycache__/
+*.pyc
+node_modules/
+.venv/
+venv/
+dist/
+build/
+
+# 系统文件
+.DS_Store
+Thumbs.db
