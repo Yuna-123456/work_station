@@ -45,7 +45,7 @@
           Cloud.listArchives('all'),
           DS.getPublish(),
         ])
-        if (pub.isDemo) demoSlot.innerHTML = DS.demoBanner(pub.error)
+        demoSlot.innerHTML = pub.isDemo ? DS.demoBanner(pub.error) : DS.liveBanner(pub.meta)
 
         const reviewCount = archives.filter((a) => a.archive_type === 'review').length
         const recordCount = archives.filter((a) => a.archive_type === 'record').length

@@ -3,6 +3,10 @@
   const { toast, esc, fmtNum, fmtMoney } = App
   const DS = window.DataSource
 
+  function sourceBanner(r) {
+    return r.isDemo ? DS.demoBanner(r.error) : DS.liveBanner(r.meta)
+  }
+
   /* 通用：AI 结果区 + 存档动作 */
   function aiPanel(title) {
     return `
@@ -137,8 +141,9 @@
       if (kind === '投放') {
         const r = await DS.getPublish()
         dataset = r
-        if (r.isDemo) demoSlot.innerHTML = DS.demoBanner(r.error)
+        demoSlot.innerHTML = sourceBanner(r)
         const s = DS.summarize(r.rows)
+        const topRows = [...r.rows].sort((a, b) => b.play - a.play).slice(0, 12)
         dataBox.innerHTML = `
           <div class="card-label">本次数据概览</div>
           <div class="grid grid-4" style="margin-top:6px">
@@ -150,7 +155,7 @@
           <table class="table" style="margin-top:20px">
             <thead><tr><th>供应商</th><th>账号</th><th>平台</th><th class="num">播放(万)</th><th class="num">点赞</th><th class="num">费用</th></tr></thead>
             <tbody>
-              ${r.rows.map((p) => `
+              ${topRows.map((p) => `
                 <tr>
                   <td>${esc(p.supplier)}</td>
                   <td>${esc(p.account)}</td>
@@ -161,11 +166,12 @@
                 </tr>`).join('')}
             </tbody>
           </table>
+          <div class="card-foot">共 ${s.count} 条，展示播放量前 ${topRows.length} 条${s.pending ? `；其中 ${s.pending} 条数据待回收` : ''}。评赞比 = 评论量 ÷ 点赞量</div>
         `
       } else {
         const r = await DS.getCompetitors()
         dataset = r
-        if (r.isDemo) demoSlot.innerHTML = DS.demoBanner(r.error)
+        demoSlot.innerHTML = DS.demoBanner(r.error)
         dataBox.innerHTML = `
           <div class="card-label">竞品数据概览</div>
           <table class="table" style="margin-top:10px">
@@ -192,13 +198,22 @@
       btnRun.disabled = true
       ai.start()
       try {
-        const dataText = kind === '投放'
-          ? '投放数据：\n' + dataset.rows.map((p) =>
-              `${p.supplier}｜${p.account}｜${p.platform}｜播放${p.play}万｜点赞${p.like}｜收藏${p.collect}｜评论${p.comment}｜费用${p.cost}元`
-            ).join('\n')
-          : '竞品数据：\n' + dataset.rows.map((c) =>
-              `${c.brand}｜${c.platform}｜内容${c.posts}条｜播放${c.play}万｜点赞${c.like}万｜抖音指数${c.index}`
-            ).join('\n')
+        let dataText
+        if (kind === '投放') {
+          const s = DS.summarize(dataset.rows)
+          const sup = DS.bySupplier(dataset.rows)
+          const top = [...dataset.rows].sort((a, b) => b.play - a.play).slice(0, 15)
+          dataText = `投放数据（${s.count} 条，${s.pending} 条数据待回收）：
+本月概览：总播放 ${s.play.toFixed(1)} 万｜总点赞 ${s.like}｜总评论 ${s.comment}｜总花费 ${s.cost} 元｜评赞比 ${(s.ratio * 100).toFixed(2)}%
+按供应商汇总：
+${sup.map((x) => `${x.supplier}｜发布${x.count}条｜播放${x.play.toFixed(1)}万｜点赞${x.like}｜评论${x.comment}｜费用${x.cost}元｜评赞比${(x.ratio * 100).toFixed(2)}%`).join('\n')}
+播放量前 ${top.length} 条：
+${top.map((p) => `${p.supplier}｜${p.account}｜${p.platform}｜播放${p.play}万｜点赞${p.like}｜收藏${p.collect}｜评论${p.comment}｜费用${p.cost}元${p.title ? '｜' + String(p.title).slice(0, 30) : ''}`).join('\n')}`
+        } else {
+          dataText = '竞品数据：\n' + dataset.rows.map((c) =>
+            `${c.brand}｜${c.platform}｜内容${c.posts}条｜播放${c.play}万｜点赞${c.like}万｜抖音指数${c.index}`
+          ).join('\n')
+        }
 
         const system = `你是药企新媒体投放分析助手。严格依据用户提供的背景卡、数据范围卡、分析口径卡进行分析。
 要求：1) 结论先行；2) 给出可执行建议；3) 指标口径以口径卡为准；4) 不编造数据中不存在的事实。`
@@ -229,9 +244,9 @@ ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
       <div class="page-head">
         <div>
           <h1 class="page-title">数据记录</h1>
-          <p class="page-desc">拉取当日数据生成记录，并比对档期找出漏更。催更动作在企业微信完成。</p>
+          <p class="page-desc">读取飞书本月已发布与应发清单，找出应发未发的账号。催更动作在企业微信完成。</p>
         </div>
-        <button class="btn btn-primary" id="btnPull">拉取今日数据</button>
+        <button class="btn btn-primary" id="btnPull">拉取飞书数据</button>
       </div>
       <div id="demoSlot"></div>
       <div class="grid split-4-6">
@@ -256,49 +271,50 @@ ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
     panel.querySelector('#btnSave').onclick = ai.save
 
     missBox.innerHTML = `<div class="card-label">漏更提醒</div>
-      <div class="empty-state">点击"拉取今日数据"后显示</div>`
+      <div class="empty-state">点击"拉取飞书数据"后显示</div>`
     recBox.innerHTML = `<div class="card-label">当日发布记录</div>
-      <div class="empty-state">点击"拉取今日数据"后显示</div>`
+      <div class="empty-state">点击"拉取飞书数据"后显示</div>`
 
     btnPull.onclick = async () => {
       btnPull.disabled = true
       missBox.innerHTML = `<div class="card-label">漏更提醒</div><div class="empty-state">读取中…</div>`
-      recBox.innerHTML = `<div class="card-label">当日发布记录</div><div class="empty-state">读取中…</div>`
+      recBox.innerHTML = `<div class="card-label">本月发布记录</div><div class="empty-state">读取中…</div>`
       try {
         const [pub, sch] = await Promise.all([DS.getPublish(), DS.getSchedule()])
-        if (pub.isDemo) demoSlot.innerHTML = DS.demoBanner(pub.error)
+        demoSlot.innerHTML = sourceBanner(pub)
         missing = DS.computeMissing(sch.rows, pub.rows)
         const s = DS.summarize(pub.rows)
+        const recent = pub.rows.slice(0, 12)
 
         missBox.innerHTML = `
           <div class="card-label">漏更提醒</div>
           <div class="row-between">
-            <div class="metric sm ${missing.length ? '' : 'green'}">${missing.length}<span class="metric-unit">个账号未发</span></div>
+            <div class="metric sm ${missing.length ? '' : 'green'}">${missing.length}<span class="metric-unit">个账号应发未发</span></div>
           </div>
           <div class="stack" style="margin-top:16px">
             ${missing.length ? missing.map((m) => `
               <div class="row-between" style="padding:10px 0;border-bottom:1px solid var(--line)">
                 <div>
                   <div class="small">${esc(m.account)}</div>
-                  <div class="small muted">${esc(m.supplier)} · ${esc(m.platform)}</div>
+                  <div class="small muted">${esc(m.supplier)} · ${esc(m.platform)}${m.plan_date ? ' · 计划 ' + esc(m.plan_date) : ' · 未排期'}</div>
                 </div>
                 <span class="tag orange">待催</span>
-              </div>`).join('') : `<div class="small muted">全部应发账号都已发布</div>`}
+              </div>`).join('') : `<div class="small muted">应发账号都已发布</div>`}
           </div>
           <div class="card-foot">去企业微信提醒供应商，本工作台不代发消息</div>
         `
 
         recBox.innerHTML = `
-          <div class="card-label">当日发布记录</div>
+          <div class="card-label">本月发布记录</div>
           <div class="grid grid-3" style="margin-top:6px">
-            <div class="card deep"><div class="card-label">发布</div><div class="metric sm">${s.count}<span class="metric-unit">条</span></div></div>
+            <div class="card deep"><div class="card-label">已发布</div><div class="metric sm">${s.count}<span class="metric-unit">条</span></div></div>
             <div class="card deep"><div class="card-label">播放</div><div class="metric sm">${fmtNum(s.play)}<span class="metric-unit">万</span></div></div>
             <div class="card deep"><div class="card-label">花费</div><div class="metric sm">${fmtMoney(s.cost)}</div></div>
           </div>
           <table class="table" style="margin-top:18px">
             <thead><tr><th>供应商</th><th>账号</th><th>平台</th><th class="num">播放(万)</th><th class="num">点赞</th></tr></thead>
             <tbody>
-              ${pub.rows.map((p) => `
+              ${recent.map((p) => `
                 <tr>
                   <td>${esc(p.supplier)}</td>
                   <td>${esc(p.account)}</td>
@@ -308,19 +324,23 @@ ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
                 </tr>`).join('')}
             </tbody>
           </table>
+          <div class="card-foot">共 ${s.count} 条，展示最近 ${recent.length} 条${s.pending ? `；其中 ${s.pending} 条数据待回收` : ''}</div>
         `
 
         ai.start()
-        const system = `你是药企新媒体投放记录助手。依据背景卡与口径卡，把当日投放数据整理成简洁的记录摘要。
+        const system = `你是药企新媒体投放记录助手。依据背景卡与口径卡，把本月投放数据整理成简洁的记录摘要。
 要求：结论先行、数据准确、不编造。`
+        const sup = DS.bySupplier(pub.rows)
         const user = `${App.cardContext()}
 
-【当日发布数据】${pub.isDemo ? '（当前为演示数据）' : ''}
-${pub.rows.map((p) => `${p.supplier}｜${p.account}｜${p.platform}｜播放${p.play}万｜点赞${p.like}｜费用${p.cost}元`).join('\n')}
+【本月发布数据】${pub.isDemo ? '（当前为演示数据）' : ''}
+共 ${s.count} 条（${s.pending} 条数据待回收）｜总播放 ${s.play.toFixed(1)} 万｜总点赞 ${s.like}｜总评论 ${s.comment}｜总花费 ${s.cost} 元｜评赞比 ${(s.ratio * 100).toFixed(2)}%
+按供应商：
+${sup.map((x) => `${x.supplier}｜${x.count}条｜播放${x.play.toFixed(1)}万｜点赞${x.like}｜费用${x.cost}元`).join('\n')}
 
-【漏更名单】${missing.length ? missing.map((m) => `${m.supplier}｜${m.account}｜${m.platform}`).join('\n') : '无'}
+【漏更名单】${missing.length ? missing.map((m) => `${m.supplier}｜${m.account}｜${m.platform}${m.plan_date ? '｜计划' + m.plan_date : ''}`).join('\n') : '无'}
 
-请输出：当日投放概览、表现突出的内容、漏更情况与催更建议。`
+请输出：本月投放概览、表现突出的内容、漏更情况与催更建议。`
 
         await Cloud.runAI({ system, user, onDelta: ai.delta })
         ai.done()
@@ -328,7 +348,7 @@ ${pub.rows.map((p) => `${p.supplier}｜${p.account}｜${p.platform}｜播放${p.
         toast('数据读取失败：' + (e.message || e), true)
         missBox.innerHTML = `<div class="card-label">漏更提醒</div>
           <div class="empty-state">数据读取失败，未使用空数据。请重试。</div>`
-        recBox.innerHTML = `<div class="card-label">当日发布记录</div>
+        recBox.innerHTML = `<div class="card-label">本月发布记录</div>
           <div class="empty-state">数据读取失败，未使用空数据。请重试。</div>`
         ai.fail(Cloud.describeAIError(e))
       } finally {
@@ -506,7 +526,7 @@ ${text}
         <div class="card deep">
           <div class="card-label">已花费</div>
           <div class="metric sm" id="spentVal">--</div>
-          <div class="card-foot" id="spentFoot">来自费用字段</div>
+          <div class="card-foot" id="spentFoot">来自飞书本月已发布费用字段</div>
           <button class="btn btn-ghost btn-sm" id="btnRefresh" style="margin-top:16px;width:100%">刷新花费</button>
         </div>
       </div>
@@ -541,12 +561,12 @@ ${text}
       remainVal.classList.toggle('green', remain >= 0)
       appliedVal.textContent = fmtMoney(applied)
       spentVal.textContent = fmtMoney(spent)
-      spentFoot.textContent = hasCost ? '来自费用字段' : '数据不全，未参与计算'
+      spentFoot.textContent = hasCost ? '来自飞书本月已发布费用字段' : '数据不全，未参与计算'
     }
 
     async function loadSpend() {
       const r = await DS.getPublish()
-      if (r.isDemo) demoSlot.innerHTML = DS.demoBanner(r.error)
+      demoSlot.innerHTML = sourceBanner(r)
       hasCost = r.rows.every((p) => p.cost !== null && p.cost !== undefined && p.cost !== '')
       spent = r.rows.reduce((a, p) => a + (Number(p.cost) || 0), 0)
 

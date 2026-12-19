@@ -23,7 +23,11 @@
 html, body {
   margin: 0;
   padding: 0;
-  background: var(--bg);
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(circle at 12% 8%, rgba(57, 255, 136, 0.07), transparent 38%),
+    radial-gradient(circle at 88% 92%, rgba(139, 92, 246, 0.06), transparent 42%);
+  background-attachment: fixed;
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
   font-size: 14px;
@@ -31,19 +35,8 @@ html, body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* 背景纹理：漂浮数字感，克制 */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  background:
-    radial-gradient(circle at 12% 8%, rgba(57, 255, 136, 0.07), transparent 38%),
-    radial-gradient(circle at 88% 92%, rgba(139, 92, 246, 0.06), transparent 42%);
-  z-index: 0;
-}
-
-.app { position: relative; z-index: 1; display: flex; min-height: 100vh; }
+/* 背景纹理已并入 body 背景，不再使用全屏 fixed 伪元素，避免预览面板里遮挡点击 */
+.app { display: flex; min-height: 100vh; }
 
 /* ---------- 左侧导航 ---------- */
 .nav {
@@ -96,6 +89,7 @@ body::before {
   text-align: left;
   font-size: 14px;
   font-family: inherit;
+  text-decoration: none;
   transition: background .15s, color .15s;
 }
 .nav-item:hover { background: rgba(242, 239, 227, 0.05); color: var(--text); }
@@ -379,6 +373,18 @@ textarea { resize: vertical; min-height: 120px; }
 .tag.green { background: rgba(57, 255, 136, 0.14); color: var(--green); }
 .tag.orange { background: rgba(255, 181, 98, 0.16); color: var(--orange); }
 .tag.purple { background: rgba(139, 92, 246, 0.18); color: #C4B5FD; }
+
+.live-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(57, 255, 136, 0.12);
+  color: var(--green);
+  border: 1px solid rgba(57, 255, 136, 0.25);
+}
 
 .demo-flag {
   display: inline-flex;

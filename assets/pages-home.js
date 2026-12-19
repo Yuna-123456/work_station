@@ -32,7 +32,7 @@ App.PAGES.home = function (main) {
     <div class="banner banner-image">
       <div class="banner-content">
         <span class="banner-tag">个人 AI 工作台</span>
-        <h2 class="banner-title">西格列他钠 · 投放数据中枢</h2>
+        <h2 class="banner-title">投放数据中枢</h2>
         <p class="banner-sub">背景说一次就生效，结果做完就留存。三张卡与知识库在后台待命。</p>
       </div>
       <div class="banner-clock">
@@ -71,17 +71,13 @@ App.PAGES.home = function (main) {
   /* 8 张卡片 */
   const grid = main.querySelector('#cardGrid')
   grid.innerHTML = HOME_CARDS.map(
-    (c, i) => `
-    <button class="card" data-i="${i}" style="text-align:left;cursor:pointer;font-family:inherit;color:inherit">
+    (c) => `
+    <a class="card" href="${App.buildHash(c.id, c.params || {})}" style="display:block;text-align:left;text-decoration:none;cursor:pointer;font-family:inherit;color:inherit">
       <div class="icon-block ${c.tone}">${c.icon}</div>
       <div style="font-size:16px;font-weight:700;margin-bottom:4px">${c.name}</div>
       <div class="card-foot" style="margin-top:0">${c.desc}</div>
-    </button>`
+    </a>`
   ).join('')
-  grid.querySelectorAll('button').forEach((b) => {
-    const c = HOME_CARDS[Number(b.dataset.i)]
-    b.onclick = () => App.go(c.id, c.params || {})
-  })
 
   /* 灵感快输 → 文件柜 */
   const input = main.querySelector('#ideaInput')

@@ -168,6 +168,27 @@ function knowledgeContext(rows, maxChars = 6000) {
   return blocks.length ? `【知识库参考】\n${blocks.join('\n\n')}` : ''
 }
 
+/* ---------- 飞书快照（由 scripts/sync_feishu.py 定时/手动同步） ---------- */
+
+async function listFeishuPublish() {
+  return unwrap(
+    await getCloud().database.from('feishu_publish').select('*').order('publish_date', { ascending: false })
+  )
+}
+
+async function listFeishuSchedule() {
+  return unwrap(
+    await getCloud().database.from('feishu_schedule').select('*').order('plan_date', { ascending: true })
+  )
+}
+
+async function loadFeishuMeta() {
+  const rows = unwrap(
+    await getCloud().database.from('feishu_sync_meta').select('*').order('synced_at', { ascending: false }).limit(1)
+  )
+  return rows[0] || null
+}
+
 /* ---------- AI ---------- */
 
 async function ensureModel() {
@@ -222,6 +243,9 @@ window.Cloud = {
   updateKnowledge,
   deleteKnowledge,
   knowledgeContext,
+  listFeishuPublish,
+  listFeishuSchedule,
+  loadFeishuMeta,
   runAI,
   describeAIError,
 }

@@ -79,13 +79,50 @@ function cardContext() {
   return parts.length ? parts.join('\n\n') : '（用户尚未填写三张卡，请按通用口径处理并在结论中提示）'
 }
 
+function buildHash(page, params = {}) {
+  const q = new URLSearchParams()
+  Object.keys(params).forEach((k) => {
+    const v = params[k]
+    if (v !== undefined && v !== null && v !== '') q.set(k, String(v))
+  })
+  const qs = q.toString()
+  return '#/' + page + (qs ? '?' + qs : '')
+}
+
+/* 解析地址栏 hash：#/page?k=v */
+function parseHash() {
+  const raw = (location.hash || '').replace(/^#\/?/, '')
+  const [page, qs = ''] = raw.split('?')
+  if (!PAGES[page]) return null
+  const params = {}
+  new URLSearchParams(qs).forEach((v, k) => { params[k] = v })
+  return { page, params }
+}
+
+/* 左侧导航是原生 <a href="#/page">，即使脚本点击监听被预览环境拦截，
+   浏览器仍会改变 hash 并触发 hashchange，保证侧边栏预览里也能切换页面 */
 function go(page, params = {}) {
   State.page = page
   State.params = params
+  try {
+    const h = buildHash(page, params)
+    if (location.hash !== h) history.replaceState(null, '', h)
+  } catch (e) { /* 预览沙箱中 replaceState 可能受限，不影响页面切换 */ }
   renderNav()
   renderPage()
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
+
+window.addEventListener('hashchange', () => {
+  const r = parseHash()
+  if (!r) return
+  if (r.page === State.page && JSON.stringify(r.params) === JSON.stringify(State.params)) return
+  State.page = r.page
+  State.params = r.params
+  renderNav()
+  renderPage()
+  window.scrollTo({ top: 0 })
+});
 
 function renderNav() {
   const nav = document.getElementById('nav')
@@ -93,7 +130,7 @@ function renderNav() {
     <div class="brand">
       <div class="brand-mark">投</div>
       <div>
-        <div class="brand-name">投放工作台</div>
+        <div class="brand-name">投放数据中枢</div>
         <div class="brand-sub">个人 AI 工作台</div>
       </div>
     </div>
@@ -103,16 +140,21 @@ function renderNav() {
       ${g.items
         .map(
           (it) => `
-        <button class="nav-item ${State.page === it.id ? 'active' : ''}" data-page="${it.id}">
+        <a class="nav-item ${State.page === it.id ? 'active' : ''}" href="#/${it.id}" data-page="${it.id}">
           <span class="nav-dot"></span>${it.name}
-        </button>`
+        </a>`
         )
         .join('')}`
     ).join('')}
     <div class="nav-foot">V1 · 本地运行</div>
   `
-  nav.querySelectorAll('.nav-item').forEach((b) => {
-    b.onclick = () => go(b.dataset.page)
+  /* 脚本可用时直接走内存路由（沙箱 iframe 里原生 hash 跳转可能被拦）；
+     若监听被环境拦截，<a href> 仍会触发 hashchange 兜底 */
+  nav.querySelectorAll('.nav-item').forEach((a) => {
+    a.addEventListener('click', (ev) => {
+      ev.preventDefault()
+      go(a.dataset.page)
+    })
   })
 }
 
@@ -130,6 +172,12 @@ function renderPage() {
 }
 
 async function boot() {
+  const initial = parseHash()
+  if (initial) {
+    State.page = initial.page
+    State.params = initial.params
+    try { history.replaceState(null, '', buildHash(initial.page, initial.params)) } catch (e) {}
+  }
   renderNav()
   const main = document.getElementById('main')
   main.innerHTML = `<div class="empty-state">正在连接工作台数据…</div>`
@@ -148,4 +196,4 @@ async function boot() {
   renderPage()
 }
 
-window.App = { State, NAV, PAGES, go, toast, esc, fmtNum, fmtMoney, fmtDate, currentMonth, cardContext, renderPage, boot }
+window.App = { State, NAV, PAGES, go, buildHash, toast, esc, fmtNum, fmtMoney, fmtDate, currentMonth, cardContext, renderPage, boot }
