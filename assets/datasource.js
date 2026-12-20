@@ -206,9 +206,25 @@
     }
   }
 
-  function liveBanner(meta, range) {
+  /* 当前范围统计（前端按筛选后的行实时计算，不读同步脚本写的全表数字） */
+  function liveBanner(meta, range, stats) {
     const when = meta && meta.synced_at ? App.fmtDate(meta.synced_at) : '刚刚'
-    const note = meta && meta.note ? meta.note : ''
+    const rows = (stats && Array.isArray(stats.rows)) ? stats.rows : null
+    const missing = (stats && Array.isArray(stats.missing)) ? stats.missing : null
+
+    let statLine = ''
+    if (rows) {
+      const s = summarize(rows)
+      const suppliers = bySupplier(rows).length
+      let text = `当前范围已完成 <b>${s.count}</b> 条（${suppliers} 家供应商，其中 ${s.pending} 条数据待回收）`
+      if (missing) {
+        const overdue = missing.filter((m) => m.overdue).length
+        const dueToday = missing.filter((m) => m.dueToday).length
+        text += `；应发未发 <b>${missing.length}</b> 个账号（已逾期 ${overdue} · 今日待发 ${dueToday}）`
+      }
+      statLine = `<div class="small" style="margin-top:8px">${text}</div>`
+    }
+
     const rangeLine = range
       ? `<div class="small" style="margin-top:8px">当前统计范围：<span class="tag purple">${App.esc(range.label)}</span></div>`
       : ''
@@ -219,8 +235,9 @@
             <span class="live-flag">飞书已接通</span>
             <span class="small muted">${App.esc((meta && meta.source) || '飞书 · 内容营销看板')} · 同步于 ${App.esc(when)}</span>
           </div>
-          <span class="small muted">${App.esc(note || '当前为最近一次同步的数据')}</span>
+          <span class="small muted">已按数据范围卡实时筛选</span>
         </div>
+        ${statLine}
         ${rangeLine}
       </div>`
   }

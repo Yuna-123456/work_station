@@ -62,8 +62,10 @@ App.PAGES.cards = function (main) {
       status.textContent = '保存中…'
       try {
         await Cloud.saveCard(def.key, ta.value)
+        App.State.cards[def.key] = ta.value
+        App.notifyCardsChanged()
         status.textContent = '已保存'
-        toast(`${def.title}已保存`)
+        toast(`${def.title}已保存，其他已打开的数据页会按新配置刷新`)
       } catch (e) {
         status.textContent = '保存失败'
         toast('保存失败，内容已保留在输入框：' + (e.message || e), true)

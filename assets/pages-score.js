@@ -45,7 +45,7 @@
           Cloud.listArchives('all'),
           DS.getPublish(DS.monthRange()),
         ])
-        demoSlot.innerHTML = pub.isDemo ? DS.demoBanner(pub.error) : DS.liveBanner(pub.meta, pub.range)
+        demoSlot.innerHTML = pub.isDemo ? DS.demoBanner(pub.error) : DS.liveBanner(pub.meta, pub.range, { rows: pub.rows })
 
         const reviewCount = archives.filter((a) => a.archive_type === 'review').length
         const recordCount = archives.filter((a) => a.archive_type === 'record').length

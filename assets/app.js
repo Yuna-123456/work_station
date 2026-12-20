@@ -160,13 +160,57 @@ function renderNav() {
 
 const PAGES = {}
 
-function renderPage() {
+/* ---------- 三张卡变更后的实时同步 ----------
+ * 1) 每次进入页面都先从云端重读三张卡，保证范围/口径是最新的再取数；
+ * 2) 保存卡片后广播给同源的其他标签页/预览窗口，让它们立刻按新卡重新筛选。 */
+let renderSeq = 0
+let lastCardsSignal = 0
+
+async function refreshCards() {
+  State.cards = await Cloud.loadCards()
+  return State.cards
+}
+
+let cardChannel = null
+try {
+  if (typeof BroadcastChannel !== 'undefined') cardChannel = new BroadcastChannel('workstation-cards')
+} catch (e) { cardChannel = null }
+
+function notifyCardsChanged() {
+  try { localStorage.setItem('workstation:cards-updated', String(Date.now())) } catch (e) {}
+  if (cardChannel) { try { cardChannel.postMessage('cards-updated') } catch (e) {} }
+}
+
+async function handleCardsChanged() {
+  const now = Date.now()
+  if (now - lastCardsSignal < 600) return
+  lastCardsSignal = now
+  try { await refreshCards() } catch (e) { /* 离线时沿用内存里的卡 */ }
+  if (State.page !== 'cards') renderPage()
+}
+
+try {
+  window.addEventListener('storage', (ev) => {
+    if (ev.key === 'workstation:cards-updated') handleCardsChanged()
+  })
+  if (cardChannel) cardChannel.onmessage = () => handleCardsChanged()
+} catch (e) { /* 沙箱预览不支持时忽略，靠进入页面时重读兜底 */ }
+
+async function renderPage() {
+  const seq = ++renderSeq
   const main = document.getElementById('main')
   const fn = PAGES[State.page]
   if (!fn) {
     main.innerHTML = `<div class="empty-state">页面不存在</div>`
     return
   }
+  // 进入任何页面前重读三张卡：在别处改了数据范围卡，这里切回来就按新范围取数
+  try {
+    const cards = await Cloud.loadCards()
+    if (seq !== renderSeq) return
+    State.cards = cards
+  } catch (e) { /* 读取失败沿用当前内存值 */ }
+  if (seq !== renderSeq) return
   main.innerHTML = ''
   fn(main, State.params)
 }
@@ -196,4 +240,4 @@ async function boot() {
   renderPage()
 }
 
-window.App = { State, NAV, PAGES, go, buildHash, toast, esc, fmtNum, fmtMoney, fmtDate, currentMonth, cardContext, renderPage, boot }
+window.App = { State, NAV, PAGES, go, buildHash, toast, esc, fmtNum, fmtMoney, fmtDate, currentMonth, cardContext, renderPage, refreshCards, notifyCardsChanged, boot }

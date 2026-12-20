@@ -3,8 +3,8 @@
   const { toast, esc, fmtNum, fmtMoney } = App
   const DS = window.DataSource
 
-  function sourceBanner(r) {
-    return r.isDemo ? DS.demoBanner(r.error) : DS.liveBanner(r.meta, r.range)
+  function sourceBanner(r, missing) {
+    return r.isDemo ? DS.demoBanner(r.error) : DS.liveBanner(r.meta, r.range, { rows: r.rows, missing })
   }
 
   /* 通用：AI 结果区 + 存档动作 */
@@ -305,9 +305,9 @@ ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
       try {
         const [pub, sch] = await Promise.all([DS.getPublish(), DS.getSchedule()])
         const rng = pub.range
-        demoSlot.innerHTML = sourceBanner(pub)
-
         const missing = DS.getMissing(sch.rows, rng)
+        demoSlot.innerHTML = sourceBanner(pub, missing)
+
         const overdue = missing.filter((m) => m.overdue).length
         const dueToday = missing.filter((m) => m.dueToday).length
         const s = DS.summarize(pub.rows)

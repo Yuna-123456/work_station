@@ -204,7 +204,7 @@ def main():
         'synced_at': now_iso,
         'publish_count': len(publish),
         'schedule_count': len(schedule),
-        'note': f'已完成 {len(publish)} 条（{sup_count} 家供应商，其中 {pending} 条数据待回收）；未完成 {len(schedule)} 条（已到期待发 {overdue} 条，其中今日 {during_today} 条）',
+        'note': f'全表快照：已完成 {len(publish)} 条（{sup_count} 家供应商，其中 {pending} 条数据待回收）；未完成 {len(schedule)} 条（已到期待发 {overdue} 条，其中今日 {during_today} 条）。页面按数据范围卡实时筛选，统计以页面为准。',
     }]
     rest_call('POST', '/feishu_sync_meta', meta)
 
