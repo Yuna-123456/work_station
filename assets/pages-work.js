@@ -3,8 +3,148 @@
   const { toast, esc, fmtNum, fmtMoney } = App
   const DS = window.DataSource
 
-  function sourceBanner(r, missing) {
-    return r.isDemo ? DS.demoBanner(r.error) : DS.liveBanner(r.meta, r.range, { rows: r.rows, missing })
+  function sourceBanner(r, rows, missing) {
+    if (r.isDemo) return DS.demoBanner(r.error)
+    return DS.liveBanner(r.meta, r.range, { rows: Array.isArray(rows) ? rows : r.rows, missing })
+  }
+
+  /* ---------- 切片器（数据分析 / 数据记录共用） ---------- */
+  const SLICER_PRESETS = [
+    { v: 'card', label: '跟随数据范围卡' },
+    { v: 'today', label: '今日' },
+    { v: '7', label: '近7天' },
+    { v: '14', label: '近14天' },
+    { v: '30', label: '近30天' },
+    { v: 'month', label: '本月' },
+    { v: 'custom', label: '自定义日期' },
+  ]
+  const slicerStates = {
+    analysis: { preset: 'card', start: '', end: '', supplier: '', platform: '', keyword: '' },
+    record: { preset: 'card', start: '', end: '', supplier: '', platform: '', keyword: '' },
+  }
+
+  function fillSelect(sel, values, firstLabel, current) {
+    const list = values || []
+    const keep = current && list.includes(current) ? current : ''
+    sel.innerHTML = `<option value="">${esc(firstLabel)}</option>` +
+      list.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join('')
+    sel.value = keep
+    return keep
+  }
+
+  function mountSlicer(container, key, onChange) {
+    const st = slicerStates[key]
+    const cardRange = DS.rangeInfo()
+    container.innerHTML = `
+      <div class="card slicer">
+        <div class="slicer-field">
+          <label>时间</label>
+          <select data-f="preset">
+            ${SLICER_PRESETS.map((p) => `<option value="${p.v}" ${st.preset === p.v ? 'selected' : ''}>${p.v === 'card' ? `跟随数据范围卡（${esc(cardRange.short)}）` : p.label}</option>`).join('')}
+          </select>
+        </div>
+        <div class="slicer-field dates" data-dates>
+          <label>起止日期</label>
+          <input type="date" data-f="start" max="${DS.todayStr()}">
+          <span class="muted">~</span>
+          <input type="date" data-f="end" max="${DS.todayStr()}">
+        </div>
+        <div class="slicer-field">
+          <label>供应商</label>
+          <select data-f="supplier"></select>
+        </div>
+        <div class="slicer-field">
+          <label>平台</label>
+          <select data-f="platform"></select>
+        </div>
+        <div class="slicer-field grow">
+          <label>搜索</label>
+          <input type="text" data-f="keyword" maxlength="40" placeholder="账号 / 标题关键词" value="${esc(st.keyword || '')}">
+        </div>
+        <div class="slicer-actions">
+          <button class="btn btn-ghost btn-sm" data-f="reset">重置筛选</button>
+        </div>
+      </div>
+    `
+    const el = {
+      preset: container.querySelector('[data-f=preset]'),
+      start: container.querySelector('[data-f=start]'),
+      end: container.querySelector('[data-f=end]'),
+      supplier: container.querySelector('[data-f=supplier]'),
+      platform: container.querySelector('[data-f=platform]'),
+      keyword: container.querySelector('[data-f=keyword]'),
+      reset: container.querySelector('[data-f=reset]'),
+      dates: container.querySelector('[data-dates]'),
+    }
+
+    function syncDates() {
+      const custom = st.preset === 'custom'
+      el.start.disabled = !custom
+      el.end.disabled = !custom
+      el.dates.style.opacity = custom ? '1' : '.6'
+      const r = DS.buildRange(st.preset, st.start, st.end)
+      el.start.value = r.start
+      el.end.value = r.end
+      if (custom) { st.start = r.start; st.end = r.end }
+    }
+
+    fillSelect(el.supplier, DS.peekFacets().suppliers, '全部供应商', st.supplier)
+    fillSelect(el.platform, DS.peekFacets().platforms, '全部平台', st.platform)
+    syncDates()
+
+    DS.getFacets().then((fc) => {
+      const s = fillSelect(el.supplier, fc.suppliers, '全部供应商', st.supplier)
+      const p = fillSelect(el.platform, fc.platforms, '全部平台', st.platform)
+      if (s !== st.supplier || p !== st.platform) {
+        st.supplier = s
+        st.platform = p
+        onChange()
+      }
+    }).catch(() => {})
+
+    let kwTimer = null
+    const fire = () => onChange()
+    el.preset.onchange = () => {
+      st.preset = el.preset.value
+      if (st.preset === 'custom') {
+        st.start = el.start.value || DS.todayStr()
+        st.end = el.end.value || DS.todayStr()
+      }
+      syncDates()
+      fire()
+    }
+    el.start.onchange = () => {
+      st.start = el.start.value
+      st.end = el.end.value
+      st.preset = 'custom'
+      el.preset.value = 'custom'
+      syncDates()
+      fire()
+    }
+    el.end.onchange = () => {
+      st.start = el.start.value
+      st.end = el.end.value
+      st.preset = 'custom'
+      el.preset.value = 'custom'
+      syncDates()
+      fire()
+    }
+    el.supplier.onchange = () => { st.supplier = el.supplier.value; fire() }
+    el.platform.onchange = () => { st.platform = el.platform.value; fire() }
+    el.keyword.oninput = () => {
+      st.keyword = el.keyword.value
+      clearTimeout(kwTimer)
+      kwTimer = setTimeout(fire, 300)
+    }
+    el.reset.onclick = () => {
+      Object.assign(st, { preset: 'card', start: '', end: '', supplier: '', platform: '', keyword: '' })
+      el.preset.value = 'card'
+      el.keyword.value = ''
+      el.supplier.value = ''
+      el.platform.value = ''
+      syncDates()
+      fire()
+    }
   }
 
   /* 通用：AI 结果区 + 存档动作 */
@@ -93,20 +233,21 @@
       <div class="page-head">
         <div>
           <h1 class="page-title">数据分析</h1>
-          <p class="page-desc">三张卡自动带入，不用再交代背景。投放分析按「数据范围卡」的默认时间范围取数。</p>
+          <p class="page-desc">三张卡自动带入，不用再交代背景。用切片器随时看不同时间、供应商、平台的数据，不必改档案里的数据范围卡。</p>
         </div>
         <div class="inline">
           <button class="btn btn-sm ${kind === '投放' ? 'btn-primary' : 'btn-ghost'}" data-kind="投放">投放分析</button>
           <button class="btn btn-sm ${kind === '竞品' ? 'btn-primary' : 'btn-ghost'}" data-kind="竞品">竞品分析</button>
         </div>
       </div>
+      ${kind === '投放' ? '<div id="slicerSlot"></div>' : ''}
       <div id="demoSlot"></div>
       <div class="card" id="dataBox"></div>
       <div class="card section-gap">
         <div class="row-between">
           <div>
             <div class="card-label" style="margin:0">本次分析范围</div>
-            <div class="small muted">上下文来自三张卡，无需重填</div>
+            <div class="small muted">三张卡 + 上方切片条件自动带入，无需重填</div>
           </div>
           <button class="btn btn-primary" id="btnRun">开始分析</button>
         </div>
@@ -127,7 +268,8 @@
     const btnRun = main.querySelector('#btnRun')
     const extra = main.querySelector('#extra')
     const panel = main.querySelector('#aiPanel')
-    let dataset = null
+    let current = { rows: [], rng: null, flt: '', isDemo: false }
+    let loadSeq = 0
 
     const ai = bindAI(panel, {
       type: 'analysis',
@@ -137,26 +279,38 @@
     panel.querySelector('#btnSave').onclick = ai.save
 
     async function loadData() {
+      const seq = ++loadSeq
       dataBox.innerHTML = `<div class="empty-state">读取数据中…</div>`
+      panel.style.display = 'none'
+      panel.querySelector('#aiBox').textContent = ''
+      panel.querySelector('#aiStatus').textContent = ''
+      panel.querySelector('#btnSave').disabled = true
       if (kind === '投放') {
-        const r = await DS.getPublish()
-        dataset = r
-        demoSlot.innerHTML = sourceBanner(r)
-        const rng = r.range
-        const s = DS.summarize(r.rows)
-        if (!r.rows.length) {
+        const st = slicerStates.analysis
+        const rng = DS.buildRange(st.preset, st.start, st.end)
+        const r = await DS.getPublish(rng)
+        if (seq !== loadSeq) return
+        const rows = DS.filterRows(r.rows, st)
+        const flt = DS.filterLabel(st, r.range)
+        current = { rows, rng: r.range, flt, isDemo: r.isDemo }
+        demoSlot.innerHTML = sourceBanner(r, rows)
+        const s = DS.summarize(rows)
+        if (!rows.length) {
+          const msg = r.rows.length
+            ? '当前筛选条件下没有记录，试试放宽供应商 / 平台 / 关键词，或把时间调到「近30天 / 本月」。'
+            : '这个时间范围内还没有已发布的投放记录。可在上方切片器切换时间，或去「我的档案 → 数据范围卡」改默认范围。'
           dataBox.innerHTML = `
-            <div class="card-label">本次数据概览 · <span class="tag purple">${esc(rng.label)}</span></div>
-            <div class="empty-state">这个时间范围内还没有已发布的投放记录。想看得更长，可在「我的档案 → 数据范围卡」调整默认时间范围（例如改成"默认近7天"）。</div>
-            <div class="card-foot">${esc(rng.note || '时间范围来自数据范围卡')}</div>
+            <div class="card-label">本次数据概览 · <span class="tag purple">${esc(flt)}</span></div>
+            <div class="empty-state">${msg}</div>
+            <div class="card-foot">时间范围：${esc(r.range.label)}</div>
           `
           btnRun.disabled = true
           return
         }
         btnRun.disabled = false
-        const topRows = [...r.rows].sort((a, b) => b.play - a.play).slice(0, 12)
+        const topRows = [...rows].sort((a, b) => b.play - a.play).slice(0, 12)
         dataBox.innerHTML = `
-          <div class="card-label">本次数据概览 · <span class="tag purple">${esc(rng.label)}</span></div>
+          <div class="card-label">本次数据概览 · <span class="tag purple">${esc(flt)}</span></div>
           <div class="grid grid-4" style="margin-top:6px">
             <div class="card deep"><div class="card-label">发布条数</div><div class="metric sm">${s.count}<span class="metric-unit">条</span></div></div>
             <div class="card deep"><div class="card-label">总播放</div><div class="metric sm">${fmtNum(s.play)}<span class="metric-unit">万</span></div></div>
@@ -177,11 +331,12 @@
                 </tr>`).join('')}
             </tbody>
           </table>
-          <div class="card-foot">时间范围来自数据范围卡：${esc(rng.label)}${rng.note ? '（' + esc(rng.note) + '）' : ''}。共 ${s.count} 条，展示播放量前 ${topRows.length} 条${s.pending ? `；其中 ${s.pending} 条数据待回收` : ''}。评赞比 = 评论量 ÷ 点赞量</div>
+          <div class="card-foot">筛选条件：${esc(flt)}。共 ${s.count} 条，展示播放量前 ${topRows.length} 条${s.pending ? `；其中 ${s.pending} 条数据待回收` : ''}。评赞比 = 评论量 ÷ 点赞量</div>
         `
       } else {
         const r = await DS.getCompetitors()
-        dataset = r
+        if (seq !== loadSeq) return
+        current = { rows: r.rows, rng: null, flt: '竞品分析', isDemo: r.isDemo }
         demoSlot.innerHTML = DS.demoBanner(r.error)
         dataBox.innerHTML = `
           <div class="card-label">竞品数据概览</div>
@@ -205,16 +360,17 @@
     }
 
     btnRun.onclick = async () => {
-      if (!dataset || !dataset.rows.length) return
+      const rows = current.rows
+      if (!rows.length) return
       btnRun.disabled = true
       ai.start()
       try {
         let dataText
         if (kind === '投放') {
-          const rng = dataset.range
-          const s = DS.summarize(dataset.rows)
-          const sup = DS.bySupplier(dataset.rows)
-          const top = [...dataset.rows].sort((a, b) => b.play - a.play).slice(0, 15)
+          const rng = current.rng
+          const s = DS.summarize(rows)
+          const sup = DS.bySupplier(rows)
+          const top = [...rows].sort((a, b) => b.play - a.play).slice(0, 15)
           dataText = `投放数据（时间范围：${rng.label}；${s.count} 条，${s.pending} 条数据待回收）：
 概览：总播放 ${s.play.toFixed(1)} 万｜总点赞 ${s.like}｜总评论 ${s.comment}｜总花费 ${s.cost} 元｜评赞比 ${(s.ratio * 100).toFixed(2)}%
 按供应商汇总：
@@ -222,7 +378,7 @@ ${sup.map((x) => `${x.supplier}｜发布${x.count}条｜播放${x.play.toFixed(1
 播放量前 ${top.length} 条：
 ${top.map((p) => `${p.supplier}｜${p.account}｜${p.platform}｜播放${p.play}万｜点赞${p.like}｜收藏${p.collect}｜评论${p.comment}｜费用${p.cost}元${p.title ? '｜' + String(p.title).slice(0, 30) : ''}`).join('\n')}`
         } else {
-          dataText = '竞品数据：\n' + dataset.rows.map((c) =>
+          dataText = '竞品数据：\n' + (await DS.getCompetitors()).rows.map((c) =>
             `${c.brand}｜${c.platform}｜内容${c.posts}条｜播放${c.play}万｜点赞${c.like}万｜抖音指数${c.index}`
           ).join('\n')
         }
@@ -232,9 +388,9 @@ ${top.map((p) => `${p.supplier}｜${p.account}｜${p.platform}｜播放${p.play}
 
         const user = `${App.cardContext()}
 
-【本次任务】${kind}分析${kind === '投放' ? `（数据时间范围：${dataset.range.label}，来自数据范围卡）` : ''}
+【本次任务】${kind}分析${kind === '投放' ? `（时间范围：${current.rng.label}；筛选条件：${current.flt}）` : ''}
 ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
-【数据】${dataset.isDemo ? '（当前为演示数据）\n' : '\n'}${dataText}
+【数据】${current.isDemo ? '（当前为演示数据）\n' : '\n'}${dataText}
 
 请输出：核心结论、关键指标表现、值得关注的异常或机会、具体行动建议。`
 
@@ -247,6 +403,9 @@ ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
       }
     }
 
+    if (kind === '投放') {
+      mountSlicer(main.querySelector('#slicerSlot'), 'analysis', () => loadData())
+    }
     loadData()
   }
 
@@ -256,10 +415,11 @@ ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
       <div class="page-head">
         <div>
           <h1 class="page-title">数据记录</h1>
-          <p class="page-desc">按「数据范围卡」的默认时间范围，读取飞书已完成记录与应发未发名单。催更动作在企业微信完成。</p>
+          <p class="page-desc">用切片器筛选时间、供应商、平台，查看飞书已完成记录与应发未发名单。催更动作在企业微信完成。</p>
         </div>
         <button class="btn btn-primary" id="btnPull">拉取飞书数据</button>
       </div>
+      <div id="slicerSlot"></div>
       <div id="demoSlot"></div>
       <div class="grid split-4-6">
         <div class="card dark" id="missBox"></div>
@@ -273,7 +433,8 @@ ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
     const recBox = main.querySelector('#recBox')
     const btnPull = main.querySelector('#btnPull')
     const panel = main.querySelector('#aiPanel')
-    let busy = false
+    let view = { rows: [], missing: [], rng: null, flt: '', missingAll: 0, pub: null, isDemo: false }
+    let loadSeq = 0
 
     const ai = bindAI(panel, {
       type: 'record',
@@ -288,7 +449,6 @@ ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
       <div class="empty-state">读取中…</div>`
 
     async function load({ live = false, analyze = false } = {}) {
-      if (busy) return
       if (live) {
         btnPull.disabled = true
         btnPull.textContent = '正在拉取飞书…'
@@ -300,18 +460,31 @@ ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
         else toast('未能实时拉取飞书（' + res.reason + '），已改为读取最近一次同步快照', true)
       }
 
-      busy = true
+      const seq = ++loadSeq
       btnPull.disabled = true
+      if (!analyze) {
+        panel.style.display = 'none'
+        panel.querySelector('#aiBox').textContent = ''
+        panel.querySelector('#aiStatus').textContent = ''
+        panel.querySelector('#btnSave').disabled = true
+      }
       try {
-        const [pub, sch] = await Promise.all([DS.getPublish(), DS.getSchedule()])
-        const rng = pub.range
-        const missing = DS.getMissing(sch.rows, rng)
-        demoSlot.innerHTML = sourceBanner(pub, missing)
+        const st = slicerStates.record
+        const rng = DS.buildRange(st.preset, st.start, st.end)
+        const [pub, sch] = await Promise.all([DS.getPublish(rng), DS.getSchedule()])
+        if (seq !== loadSeq) return
+        const rows = DS.filterRows(pub.rows, st)
+        const missingAll = DS.getMissing(sch.rows, rng)
+        const missing = DS.filterRows(missingAll, st)
+        const flt = DS.filterLabel(st, rng)
+        view = { rows, missing, rng, flt, missingAll: missingAll.length, pub, isDemo: pub.isDemo }
+
+        demoSlot.innerHTML = sourceBanner(pub, rows, missing)
 
         const overdue = missing.filter((m) => m.overdue).length
         const dueToday = missing.filter((m) => m.dueToday).length
-        const s = DS.summarize(pub.rows)
-        const recent = pub.rows.slice(0, 12)
+        const s = DS.summarize(rows)
+        const recent = rows.slice(0, 12)
 
         missBox.innerHTML = `
           <div class="card-label">漏更提醒 · 应发未发</div>
@@ -327,17 +500,20 @@ ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
                   <div class="small muted">${esc(m.supplier)} · ${esc(m.platform)}${m.plan_date ? ' · 计划 ' + esc(m.plan_date) : ''}</div>
                 </div>
                 <span class="tag orange">${m.overdue ? '已逾期' : '今日待发'}</span>
-              </div>`).join('') : `<div class="small muted">没有应发未发的账号</div>`}
+              </div>`).join('') : `<div class="small muted">${missingAll.length ? '当前筛选条件下没有应发未发账号' : '当前时间范围内没有应发未发账号'}</div>`}
           </div>
-          <div class="card-foot">判定口径：飞书"完成情况"未勾选，且计划日期不晚于今天；催更去企业微信</div>
+          <div class="card-foot">判定口径：飞书"完成情况"未勾选，计划日期落在 ${esc(rng.label)} 且不晚于今天${missing.length !== missingAll.length ? `（当前筛选 ${missing.length} / 全部 ${missingAll.length} 个）` : ''}；催更去企业微信</div>
         `
 
         const rangeChip = `<span class="tag purple" style="margin-left:8px">${esc(rng.label)}</span>`
-        if (!pub.rows.length) {
+        if (!rows.length) {
+          const msg = pub.rows.length
+            ? '当前筛选条件下没有发布记录，试试放宽供应商 / 平台 / 关键词，或把时间调到「近30天 / 本月」。'
+            : '这个时间范围内还没有飞书已完成的发布记录，可在上方切片器切换时间。'
           recBox.innerHTML = `
             <div class="card-label">发布记录${rangeChip}</div>
-            <div class="empty-state">这个时间范围内还没有飞书里已完成的发布记录。想看得更长，可在「我的档案 → 数据范围卡」把默认范围改大（例如"近7天"）。</div>
-            <div class="card-foot">${esc(rng.note || '时间范围来自数据范围卡')}</div>
+            <div class="empty-state">${msg}</div>
+            <div class="card-foot">筛选条件：${esc(flt)}</div>
           `
         } else {
           recBox.innerHTML = `
@@ -360,27 +536,30 @@ ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
                   </tr>`).join('')}
               </tbody>
             </table>
-            <div class="card-foot">时间范围来自数据范围卡：${esc(rng.label)}。共 ${s.count} 条，展示最近 ${recent.length} 条${s.pending ? `；其中 ${s.pending} 条数据待回收` : ''}</div>
+            <div class="card-foot">筛选条件：${esc(flt)}。共 ${s.count} 条，展示最近 ${recent.length} 条${s.pending ? `；其中 ${s.pending} 条数据待回收` : ''}</div>
           `
         }
 
         if (analyze) {
-          if (!pub.rows.length) {
+          if (!rows.length) {
             const pbox = panel.querySelector('#aiBox')
             panel.style.display = 'block'
             pbox.classList.remove('streaming')
             pbox.classList.add('empty')
-            pbox.textContent = `时间范围 ${rng.label} 内还没有已发布的记录，暂无可整理的数据。先看左侧漏更提醒；等这个时间段有发布数据后再整理。`
+            pbox.textContent = pub.rows.length
+              ? `当前筛选条件（${flt}）下没有已发布记录，暂无可整理的数据。`
+              : `时间范围 ${rng.label} 内还没有已发布的记录，暂无可整理的数据。先看左侧漏更提醒；等这个时间段有发布数据后再整理。`
             panel.querySelector('#aiStatus').textContent = '暂无可分析数据'
             panel.querySelector('#btnSave').disabled = true
           } else {
             ai.start()
-            const system = `你是药企新媒体投放记录助手。依据背景卡与口径卡，把指定时间范围内的投放数据整理成简洁的记录摘要。
-要求：结论先行、数据准确、不编造；所有"概览/汇总"只针对给定的时间范围。`
-            const sup = DS.bySupplier(pub.rows)
+            const system = `你是药企新媒体投放记录助手。依据背景卡与口径卡，把指定筛选条件下的投放数据整理成简洁的记录摘要。
+要求：结论先行、数据准确、不编造；所有"概览/汇总"只针对给定的筛选条件。`
+            const sup = DS.bySupplier(rows)
             const user = `${App.cardContext()}
 
-【时间范围】${rng.label}（来自数据范围卡）
+【时间范围】${rng.label}（来自${st.preset === 'card' ? '数据范围卡' : '切片器'}）
+【筛选条件】${flt}
 【已发布数据】${pub.isDemo ? '（当前为演示数据）' : ''}
 共 ${s.count} 条（${s.pending} 条数据待回收）｜总播放 ${s.play.toFixed(1)} 万｜总点赞 ${s.like}｜总评论 ${s.comment}｜总花费 ${s.cost} 元｜评赞比 ${(s.ratio * 100).toFixed(2)}%
 按供应商：
@@ -388,13 +567,14 @@ ${sup.map((x) => `${x.supplier}｜${x.count}条｜播放${x.play.toFixed(1)}万�
 
 【应发未发名单】${missing.length ? missing.map((m) => `${m.supplier}｜${m.account}｜${m.platform}｜计划${m.plan_date}${m.overdue ? '（已逾期）' : '（今日）'}`).join('\n') : '无'}
 
-请输出：${rng.short}投放概览、表现突出的内容、漏更情况与催更建议。`
+请输出：当前筛选范围的投放概览、表现突出的内容、漏更情况与催更建议。`
 
             await Cloud.runAI({ system, user, onDelta: ai.delta })
             ai.done()
           }
         }
       } catch (e) {
+        if (seq !== loadSeq) return
         toast('数据读取失败：' + (e.message || e), true)
         missBox.innerHTML = `<div class="card-label">漏更提醒</div>
           <div class="empty-state">数据读取失败，未使用空数据。请重试。</div>`
@@ -402,12 +582,12 @@ ${sup.map((x) => `${x.supplier}｜${x.count}条｜播放${x.play.toFixed(1)}万�
           <div class="empty-state">数据读取失败，未使用空数据。请重试。</div>`
         ai.fail(Cloud.describeAIError(e))
       } finally {
-        busy = false
-        btnPull.disabled = false
+        if (seq === loadSeq) btnPull.disabled = false
       }
     }
 
     btnPull.onclick = () => load({ live: true, analyze: true })
+    mountSlicer(main.querySelector('#slicerSlot'), 'record', () => load({ live: false, analyze: false }))
     load({ live: false, analyze: params.focus === 'miss' })
   }
 

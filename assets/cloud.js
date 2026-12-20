@@ -170,11 +170,35 @@ function knowledgeContext(rows, maxChars = 6000) {
 
 /* ---------- 飞书快照（由 scripts/sync_feishu.py 定时/手动同步） ---------- */
 
-async function listFeishuPublish(start, end) {
-  let q = getCloud().database.from('feishu_publish').select('*')
+async function listFeishuPublish(start, end, columns = '*') {
+  let q = getCloud().database.from('feishu_publish').select(columns)
   if (start) q = q.gte('publish_date', start)
   if (end) q = q.lte('publish_date', end)
   return unwrap(await q.order('publish_date', { ascending: false }))
+}
+
+/* 筛选项（供应商/平台）：只取两列，分页拿全，避免被单次 1000 行上限截断 */
+async function listFeishuFacets() {
+  const suppliers = []
+  const platforms = []
+  const sb = getCloud().database
+  const PAGE = 1000
+  for (let from = 0; from < 50000; from += PAGE) {
+    const rows = unwrap(
+      await sb.from('feishu_publish').select('supplier,platform').order('id', { ascending: true }).range(from, from + PAGE - 1)
+    )
+    for (const r of rows) {
+      if (r.supplier) suppliers.push(r.supplier)
+      if (r.platform) platforms.push(r.platform)
+    }
+    if (rows.length < PAGE) break
+  }
+  const sch = unwrap(await sb.from('feishu_schedule').select('supplier,platform'))
+  for (const r of sch) {
+    if (r.supplier) suppliers.push(r.supplier)
+    if (r.platform) platforms.push(r.platform)
+  }
+  return { suppliers, platforms }
 }
 
 /* 让本地启动器（scripts/serve.py）去飞书实时同步；非本地服务启动时会抛错，由上层降级读快照 */
@@ -261,6 +285,7 @@ window.Cloud = {
   deleteKnowledge,
   knowledgeContext,
   listFeishuPublish,
+  listFeishuFacets,
   listFeishuSchedule,
   loadFeishuMeta,
   requestSync,

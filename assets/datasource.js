@@ -91,6 +91,73 @@
     return parseRange(text)
   }
 
+  function todayStr() { return ymd(todayDate()) }
+
+  /* 切片器的时间选择：preset 为 card/today/N/mouth/custom；custom 用 start/end */
+  function buildRange(preset, start, end) {
+    if (!preset || preset === 'card') return rangeInfo()
+    if (preset === 'today') return daysRange(1)
+    if (/^\d+$/.test(String(preset))) return daysRange(Number(preset))
+    if (preset === 'month') return monthRange()
+    let s = start
+    let e = end
+    if (!s || !e) {
+      e = e || ymd(todayDate())
+      s = s || ymd(addDays(todayDate(), -6))
+    }
+    if (s > e) { const t = s; s = e; e = t }
+    return { type: 'custom', start: s, end: e, short: `${s} ~ ${e}`, label: `自定义（${s} ~ ${e}）` }
+  }
+
+  /* 供应商 / 平台下拉选项（会话内缓存） */
+  let facetCache = null
+  let facetPromise = null
+  function peekFacets() { return facetCache || { suppliers: [], platforms: [] } }
+  async function getFacets() {
+    if (facetCache) return facetCache
+    if (!facetPromise) {
+      facetPromise = (async () => {
+        try {
+          const raw = await Cloud.listFeishuFacets()
+          const uniq = (arr) => Array.from(new Set((arr || []).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'zh-CN'))
+          facetCache = { suppliers: uniq(raw.suppliers), platforms: uniq(raw.platforms) }
+          return facetCache
+        } catch (e) {
+          facetPromise = null
+          throw e
+        }
+      })()
+    }
+    return facetPromise
+  }
+
+  /* 客户端筛选：供应商 + 平台 + 关键词（账号/标题/话题） */
+  function filterRows(rows, filters) {
+    const f = filters || {}
+    const supplier = f.supplier || ''
+    const platform = f.platform || ''
+    const kw = String(f.keyword || '').trim().toLowerCase()
+    return (rows || []).filter((r) => {
+      if (supplier && r.supplier !== supplier) return false
+      if (platform && r.platform !== platform) return false
+      if (kw) {
+        const hay = `${r.account || ''} ${r.title || ''} ${r.topic || ''} ${r.supplier || ''}`.toLowerCase()
+        if (!hay.includes(kw)) return false
+      }
+      return true
+    })
+  }
+
+  function filterLabel(filters, range) {
+    const f = filters || {}
+    const parts = []
+    if (range) parts.push(range.label)
+    parts.push(f.supplier || '全部供应商')
+    parts.push(f.platform || '全部平台')
+    if (f.keyword && String(f.keyword).trim()) parts.push(`关键词「${String(f.keyword).trim()}」`)
+    return parts.join(' · ')
+  }
+
   function normalizePublish(r) {
     return {
       supplier: r.supplier || '未标注',
@@ -170,17 +237,17 @@
     return { rows: window.DemoData.competitors, isDemo: true, error: '竞品数据暂未接入飞书表，当前展示演示数据' }
   }
 
-  /* 应发未发：未完成（完成情况未勾选）且计划日期 ≤ 今天。
+  /* 应发未发：未完成（完成情况未勾选），且计划日期落在当前筛选的时间窗内。
    * 说明：飞书里已完成与未完成是同一行记录的两种状态，所以未完成表里的
    * 每一条本身就是"应发未发"，不需要再跟已发布表按账号去猜。
-   * 范围：只盯本月（以及数据范围卡更早的起点），避免把几个月前没人管的
-   * 历史遗留记录天天挂出来当"漏更"。 */
+   * 时间窗：计划日期 >= 起点，且 <= min(终点, 今天)，未来排期不算漏更。 */
   function getMissing(schedule, range) {
-    const today = (range && range.end) || ymd(todayDate())
+    const today = ymd(todayDate())
     const monthStart = today.slice(0, 8) + '01'
-    const from = range && range.start && range.start < monthStart ? range.start : monthStart
+    const from = (range && range.start) || monthStart
+    const to = range && range.end && range.end < today ? range.end : today
     return (schedule || [])
-      .filter((s) => s.plan_date && s.plan_date >= from && s.plan_date <= today)
+      .filter((s) => s.plan_date && s.plan_date >= from && s.plan_date <= to)
       .map((s) => ({
         supplier: s.supplier,
         account: s.account,
@@ -216,7 +283,7 @@
     if (rows) {
       const s = summarize(rows)
       const suppliers = bySupplier(rows).length
-      let text = `当前范围已完成 <b>${s.count}</b> 条（${suppliers} 家供应商，其中 ${s.pending} 条数据待回收）`
+      let text = `当前筛选下已完成 <b>${s.count}</b> 条（${suppliers} 家供应商，其中 ${s.pending} 条数据待回收）`
       if (missing) {
         const overdue = missing.filter((m) => m.overdue).length
         const dueToday = missing.filter((m) => m.dueToday).length
@@ -235,7 +302,7 @@
             <span class="live-flag">飞书已接通</span>
             <span class="small muted">${App.esc((meta && meta.source) || '飞书 · 内容营销看板')} · 同步于 ${App.esc(when)}</span>
           </div>
-          <span class="small muted">已按数据范围卡实时筛选</span>
+          <span class="small muted">按筛选条件实时统计</span>
         </div>
         ${statLine}
         ${rangeLine}
@@ -299,7 +366,8 @@
 
   window.DataSource = {
     getPublish, getSchedule, getCompetitors,
-    rangeInfo, parseRange, monthRange,
+    rangeInfo, parseRange, monthRange, buildRange, todayStr,
+    getFacets, peekFacets, filterRows, filterLabel,
     getMissing, computeMissing,
     syncFromFeishu,
     liveBanner, demoBanner,

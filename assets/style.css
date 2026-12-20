@@ -341,6 +341,36 @@ textarea, input[type="text"], input[type="number"], select {
 }
 textarea:focus, input:focus, select:focus { border-color: rgba(57, 255, 136, 0.5); }
 textarea { resize: vertical; min-height: 120px; }
+/* ---------- 切片器（数据页筛选条） ---------- */
+.slicer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 14px 16px;
+  padding: 16px 18px;
+  margin-bottom: 20px;
+}
+.slicer-field { display: flex; flex-direction: column; gap: 6px; min-width: 132px; }
+.slicer-field > label { font-size: 11px; color: var(--text-mute); letter-spacing: .4px; }
+.slicer-field select,
+.slicer-field input[type="text"],
+.slicer-field input[type="date"] {
+  width: auto;
+  min-width: 124px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.4;
+  color-scheme: dark;
+}
+.slicer-field.dates { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 8px; }
+.slicer-field.dates > label { width: 100%; }
+.slicer-field.dates input[type="date"] { min-width: 132px; }
+.slicer-field.dates input:disabled { opacity: .6; cursor: not-allowed; }
+.slicer-field.grow { flex: 1 1 160px; min-width: 160px; }
+.slicer-field.grow input[type="text"] { width: 100%; }
+.slicer-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; padding-bottom: 2px; }
+
 
 /* ---------- 表格 ---------- */
 .table { width: 100%; border-collapse: collapse; }
@@ -474,3 +504,8 @@ textarea { resize: vertical; min-height: 120px; }
 .small { font-size: 12px; }
 .stack { display: flex; flex-direction: column; gap: 12px; }
 .inline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+@media (max-width: 640px) {
+  .slicer-actions { margin-left: 0; width: 100%; }
+  .slicer-field { flex: 1 1 140px; }
+}
