@@ -264,10 +264,11 @@
     return getMissing(schedule, rangeInfo())
   }
 
-  async function syncFromFeishu() {
+  async function syncFromFeishu(mode) {
+    const isIncr = mode === 'incremental'
     try {
-      const r = await Cloud.requestSync()
-      return { ok: true, message: r.message || '已从飞书同步最新数据' }
+      const r = await Cloud.requestSync(mode)
+      return { ok: true, message: r.message || (isIncr ? '飞书数据已增量同步' : '已从飞书同步最新数据') }
     } catch (e) {
       return { ok: false, reason: e.message || '当前运行方式不支持实时拉取' }
     }
@@ -329,6 +330,9 @@
       statLine = `<div class="small" style="margin-top:8px">${text}</div>`
     }
 
+    const mode = meta && meta.mode
+    const changed = meta && Number(meta.changed) > 0 ? ` · 变更 ${Number(meta.changed)} 条` : ''
+    const modeNote = mode === 'incremental' ? `（增量同步${changed}）` : (mode === 'full' ? '（全量同步）' : '')
     const rangeLine = range
       ? `<div class="small" style="margin-top:8px">当前统计范围：<span class="tag purple">${App.esc(range.label)}</span></div>`
       : ''
@@ -339,7 +343,7 @@
         <div class="row-between" style="flex-wrap:wrap">
           <div class="inline">
             <span class="live-flag">飞书已接通</span>
-            <span class="small muted">${App.esc((meta && meta.source) || '飞书 · 内容营销看板')} · 同步于 ${App.esc(when)}</span>
+            <span class="small muted">${App.esc((meta && meta.source) || '飞书 · 内容营销看板')} · 同步于 ${App.esc(when)}${modeNote}</span>
           </div>
           <span class="small muted">按筛选条件实时统计</span>
         </div>

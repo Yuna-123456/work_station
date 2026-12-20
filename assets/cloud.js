@@ -201,11 +201,13 @@ async function listFeishuFacets() {
   return { suppliers, platforms }
 }
 
-/* 让本地启动器（scripts/serve.py）去飞书实时同步；非本地服务启动时会抛错，由上层降级读快照 */
-async function requestSync() {
+/* 让本地启动器（scripts/serve.py）去飞书同步；mode=incremental 只写新增/更新/移除的行。
+   非本地服务启动时会抛错，由上层降级读快照 */
+async function requestSync(mode) {
+  const url = mode === 'incremental' ? '/api/sync/incremental' : '/api/sync'
   let res
   try {
-    res = await fetch('/api/sync', { method: 'POST' })
+    res = await fetch(url, { method: 'POST' })
   } catch (e) {
     throw new Error('当前页面不是由本地启动器打开的，无法实时拉取飞书')
   }

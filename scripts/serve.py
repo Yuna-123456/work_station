@@ -7,8 +7,9 @@
   python scripts/serve.py --port 8000
 
 接口：
-  POST /api/sync      → 运行 scripts/sync_feishu.py，把飞书最新数据写入云端快照表
-  GET  /api/schedule  → 查询每天 21:00 自动同步计划任务的状态（由 scripts/daily_sync.py 注册）
+  POST /api/sync              → 全量同步：运行 scripts/sync_feishu.py，清空后重写快照表
+  POST /api/sync/incremental  → 增量同步：只写当天新增/更新/移除的记录（手动按钮专用）
+  GET  /api/schedule          → 查询每天 21:00 自动同步计划任务的状态（由 scripts/daily_sync.py 注册）
 页面上的「拉取飞书数据」按钮会先调用这个接口；如果当前不是用本脚本启动的
 （例如在 WorkBuddy 侧边栏的静态预览里），按钮会自动退化为读取最近一次同步快照。
 """
@@ -74,7 +75,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split('?', 1)[0]
-        if path != '/api/sync':
+        modes = {'/api/sync': 'full', '/api/sync/incremental': 'incremental'}
+        mode = modes.get(path)
+        if not mode:
             self._send_json(404, {'ok': False, 'error': '接口不存在'})
             return
         if not SYNC_LOCK.acquire(blocking=False):
@@ -82,14 +85,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         try:
             proc = subprocess.run(
-                [sys.executable, SYNC_SCRIPT, '--trigger', 'manual'],
+                [sys.executable, SYNC_SCRIPT, '--trigger', 'manual', '--mode', mode],
                 cwd=ROOT, capture_output=True, text=True,
                 encoding='utf-8', errors='replace', timeout=240,
             )
             out_lines = [x for x in (proc.stdout or '').strip().splitlines() if x.strip()]
             if proc.returncode == 0:
-                message = out_lines[0] if out_lines else '飞书数据已同步'
-                self._send_json(200, {'ok': True, 'message': message})
+                message = out_lines[0] if out_lines else ('飞书数据已增量同步' if mode == 'incremental' else '飞书数据已同步')
+                self._send_json(200, {'ok': True, 'mode': mode, 'message': message})
             else:
                 err = (proc.stderr or proc.stdout or '同步失败').strip().splitlines()
                 message = err[-1][-300:] if err else '同步失败'

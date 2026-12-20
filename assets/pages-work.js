@@ -417,7 +417,10 @@ ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
           <h1 class="page-title">数据记录</h1>
           <p class="page-desc">用切片器筛选时间、供应商、平台，查看飞书已完成记录与应发未发名单。催更动作在企业微信完成。</p>
         </div>
-        <button class="btn btn-primary" id="btnPull">拉取飞书数据</button>
+        <div class="inline head-actions">
+          <button class="btn btn-ghost" id="btnIncr" title="只写入今天新增或有过更新的记录（历史记录被修改也计入），适合日常快速同步">增量同步</button>
+          <button class="btn btn-primary" id="btnPull">拉取飞书数据</button>
+        </div>
       </div>
       <div id="slicerSlot"></div>
       <div id="demoSlot"></div>
@@ -432,6 +435,7 @@ ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
     const missBox = main.querySelector('#missBox')
     const recBox = main.querySelector('#recBox')
     const btnPull = main.querySelector('#btnPull')
+    const btnIncr = main.querySelector('#btnIncr')
     const panel = main.querySelector('#aiPanel')
     let view = { rows: [], missing: [], rng: null, flt: '', missingAll: 0, pub: null, isDemo: false }
     let loadSeq = 0
@@ -448,20 +452,27 @@ ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
     recBox.innerHTML = `<div class="card-label">发布记录</div>
       <div class="empty-state">读取中…</div>`
 
-    async function load({ live = false, analyze = false } = {}) {
+    async function load({ live = false, analyze = false, mode = 'full' } = {}) {
+      const isIncr = mode === 'incremental'
       if (live) {
         btnPull.disabled = true
-        btnPull.textContent = '正在拉取飞书…'
-        missBox.innerHTML = `<div class="card-label">漏更提醒</div><div class="empty-state">正在从飞书拉取最新数据…</div>`
-        recBox.innerHTML = `<div class="card-label">发布记录</div><div class="empty-state">正在从飞书拉取最新数据…</div>`
-        const res = await DS.syncFromFeishu()
+        btnIncr.disabled = true
+        if (isIncr) btnIncr.textContent = '正在增量同步…'
+        else btnPull.textContent = '正在拉取飞书…'
+        const pulling = isIncr ? '正在从飞书增量同步当日新增 / 更新的记录…' : '正在从飞书拉取最新数据…'
+        missBox.innerHTML = `<div class="card-label">漏更提醒</div><div class="empty-state">${pulling}</div>`
+        recBox.innerHTML = `<div class="card-label">发布记录</div><div class="empty-state">${pulling}</div>`
+        const res = await DS.syncFromFeishu(mode)
         btnPull.textContent = '拉取飞书数据'
+        btnIncr.textContent = '增量同步'
         if (res.ok) toast(res.message)
+        else if (isIncr) toast('增量同步失败：' + res.reason, true)
         else toast('未能实时拉取飞书（' + res.reason + '），已改为读取最近一次同步快照', true)
       }
 
       const seq = ++loadSeq
       btnPull.disabled = true
+      btnIncr.disabled = true
       if (!analyze) {
         panel.style.display = 'none'
         panel.querySelector('#aiBox').textContent = ''
@@ -582,11 +593,15 @@ ${sup.map((x) => `${x.supplier}｜${x.count}条｜播放${x.play.toFixed(1)}万�
           <div class="empty-state">数据读取失败，未使用空数据。请重试。</div>`
         ai.fail(Cloud.describeAIError(e))
       } finally {
-        if (seq === loadSeq) btnPull.disabled = false
+        if (seq === loadSeq) {
+          btnPull.disabled = false
+          btnIncr.disabled = false
+        }
       }
     }
 
-    btnPull.onclick = () => load({ live: true, analyze: true })
+    btnPull.onclick = () => load({ live: true, analyze: true, mode: 'full' })
+    btnIncr.onclick = () => load({ live: true, analyze: false, mode: 'incremental' })
     mountSlicer(main.querySelector('#slicerSlot'), 'record', () => load({ live: false, analyze: false }))
     load({ live: false, analyze: params.focus === 'miss' })
   }

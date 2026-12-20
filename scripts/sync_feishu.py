@@ -3,12 +3,22 @@
 """把飞书「内容营销看板」同步到工作台云数据库快照表。
 
 用法：
-  python scripts/sync_feishu.py                 # 手动同步
-  python scripts/sync_feishu.py --trigger auto  # 定时任务调用（写入日志时标记 auto）
+  python scripts/sync_feishu.py                       # 全量同步（默认）
+  python scripts/sync_feishu.py --mode incremental    # 增量同步（只写当天新增/有变动的记录）
+  python scripts/sync_feishu.py --trigger auto        # 定时任务调用（写入日志时标记 auto）
 依赖：本机已登录 lark-cli（WorkBuddy 飞书连接器）；仅用 Python 标准库。
 
 定时同步：由 Windows 计划任务每天 21:00 调用本脚本（见 scripts/daily_sync.py），
-日志追加到 logs/sync.log；脚本内用文件锁防止与手动「拉取飞书数据」同时写表。
+固定走全量；日志追加到 logs/sync.log；脚本内用文件锁防止与手动「拉取飞书数据」同时写表。
+
+增量同步（--mode incremental，仅手动按钮触发）：
+  - 飞书连接器无法按"最后修改时间"筛全表，所以仍需读一遍飞书全表（约 2000 行）；
+  - 把飞书每条记录与云端快照按 record_id（source_id）逐条比对：新增的行插入、
+    内容有变化的行更新（包括历史记录后来补了播放量/改了标题/完成状态变化）、
+    云端多出的行移除；未变化的行不动；
+  - 因此"以前的数据有更新"也会被计入当天这次增量变更里；写入量从全量约 2000 行
+    降到实际变化的几行，且没有全量清空再写回的空窗。
+  - 定时任务保持全量同步，不走增量。
 
 同步语义（2026-12-20 修正）：
   - 是否已发布以飞书「完成情况」勾选为准（True=已发布），不再用"有没有标题"猜；
@@ -43,6 +53,23 @@ TABLE_ID = 'tblzqoCcicnCGp3b'
 CLOUD_ENDPOINT = 'https://workbench-ai-44461.app.workbuddy.host'
 CLOUD_KEY = 'wbpk_Abo9uVxIBFApiEgC1AnH7Z_0eTg6fR7CHh6Gk0rzrhVqWHrzWi3cDkk'
 REST = CLOUD_ENDPOINT + '/.cloud/database/rest'
+
+# 字段比对规格：num 按 4 位小数比较，date 只比 YYYY-MM-DD，其余按去空字符串比较
+PUBLISH_SPEC = {
+    'supplier': 'text', 'account': 'text', 'platform': 'text', 'title': 'text',
+    'fans': 'num', 'cost': 'num', 'play': 'num',
+    'like_count': 'num', 'collect_count': 'num', 'comment_count': 'num',
+    'publish_date': 'date', 'url': 'text', 'is_hot': 'text',
+    'content_type': 'text', 'account_type': 'text', 'topic': 'text',
+}
+SCHEDULE_SPEC = {
+    'supplier': 'text', 'account': 'text', 'platform': 'text',
+    'plan_date': 'date', 'cost': 'num',
+}
+ROW_TABLES = {
+    'publish': ('feishu_publish', PUBLISH_SPEC),
+    'schedule': ('feishu_schedule', SCHEDULE_SPEC),
+}
 
 
 def lark_env():
@@ -198,7 +225,7 @@ def err(msg):
         pass
 
 
-def write_log(trigger, ok, message):
+def write_log(trigger, mode, ok, message):
     os.makedirs(LOG_DIR, exist_ok=True)
     try:
         if os.path.exists(LOG_FILE) and os.path.getsize(LOG_FILE) > 2 * 1024 * 1024:
@@ -208,7 +235,7 @@ def write_log(trigger, ok, message):
     ts = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     try:
         with open(LOG_FILE, 'a', encoding='utf-8') as f:
-            f.write(f'[{ts}] [{trigger}] {"成功" if ok else "失败"}：{message}\n')
+            f.write(f'[{ts}] [{trigger}/{mode}] {"成功" if ok else "失败"}：{message}\n')
     except OSError:
         pass
 
@@ -254,10 +281,8 @@ def sync_lock(wait_seconds=0):
         f.close()
 
 
-def run_sync():
-    today = date.today()
-    all_rows = fetch_all_records()
-
+def build_rows(all_rows):
+    """把飞书原始记录拆成「已完成（发布）/ 未完成（排期）」两组入库行。"""
     publish, schedule = [], []
     for r in all_rows:
         done = as_bool(r.get('完成情况'))
@@ -298,7 +323,91 @@ def run_sync():
                 'plan_date': plan_date.isoformat() if plan_date else None,
                 'cost': cost,
             })
+    return publish, schedule
 
+
+def fetch_cloud_rows(table):
+    """分页读回云端整张快照表（PostgREST 单次上限 1000 行）。"""
+    rows, offset = [], 0
+    while True:
+        _, body = rest_call('GET', f'/{table}?select=*&order=id.asc&limit=1000&offset={offset}', prefer=None)
+        page = json.loads(body.decode('utf-8') or '[]')
+        rows.extend(page)
+        if len(page) < 1000:
+            break
+        offset += len(page)
+    return rows
+
+
+def norm_value(kind, v):
+    if kind == 'num':
+        try:
+            return round(float(v or 0), 4)
+        except (TypeError, ValueError):
+            return 0.0
+    s = '' if v is None else str(v)
+    return s[:10] if kind == 'date' else s
+
+
+def row_signature(row, spec):
+    return json.dumps(
+        {k: norm_value(kind, row.get(k)) for k, kind in spec.items()},
+        sort_keys=True, ensure_ascii=False,
+    )
+
+
+def diff_table(desired_rows, current_rows, spec):
+    """按 source_id 比对：返回 (待新增行, [(云端id, 新行)], 待移除的云端行)。"""
+    desired = {}
+    for r in desired_rows:
+        sid = str(r.get('source_id') or '')
+        if not sid:
+            raise RuntimeError('飞书记录缺少 record_id，无法做增量比对，请改用全量拉取')
+        if sid in desired:
+            raise RuntimeError(f'飞书存在重复 record_id（{sid}），无法做增量比对，请改用全量拉取')
+        desired[sid] = r
+    current = {}
+    for r in current_rows:
+        sid = str(r.get('source_id') or '')
+        if sid:
+            current[sid] = r
+    insert = [desired[k] for k in desired if k not in current]
+    remove = [current[k] for k in current if k not in desired]
+    update = []
+    for k, drow in desired.items():
+        crow = current.get(k)
+        if crow is not None and row_signature(crow, spec) != row_signature(drow, spec):
+            update.append((crow['id'], drow))
+    return insert, update, remove
+
+
+def save_meta(now_iso, publish, schedule, today, mode, changed, detail=''):
+    pending = sum(1 for p in publish if not p['play'] and not p['like_count'])
+    sup_count = len({p['supplier'] for p in publish})
+    overdue = sum(1 for s in schedule if s['plan_date'] and s['plan_date'] <= today.isoformat())
+    during_today = sum(1 for s in schedule if s['plan_date'] == today.isoformat())
+    if mode == 'incremental':
+        prefix = f'增量同步：本次变更 {changed} 条' + (f'（{detail}）' if detail else '') + '。'
+    else:
+        prefix = '全表快照：'
+    meta = [{
+        'source': '飞书 · 内容营销看板',
+        'month': f'{today.year}-{today.month:02d}',
+        'synced_at': now_iso,
+        'publish_count': len(publish),
+        'schedule_count': len(schedule),
+        'note': f'{prefix}已完成 {len(publish)} 条（{sup_count} 家供应商，其中 {pending} 条数据待回收）；未完成 {len(schedule)} 条（已到期待发 {overdue} 条，其中今日 {during_today} 条）。页面按数据范围卡实时筛选，统计以页面为准。',
+        'mode': mode,
+        'changed': changed,
+    }]
+    rest_call('POST', '/feishu_sync_meta', meta)
+    return {'pending': pending, 'overdue': overdue, 'today_due': during_today}
+
+
+def run_full(today=None):
+    today = today or date.today()
+    all_rows = fetch_all_records()
+    publish, schedule = build_rows(all_rows)
     now_iso = datetime.now().astimezone().isoformat(timespec='seconds')
 
     # 覆盖式刷新快照（页面只读；先清空再写入）
@@ -306,48 +415,102 @@ def run_sync():
         rest_call('DELETE', f'/{table}?id=gt.0')
     post_chunks('/feishu_publish', publish)
     post_chunks('/feishu_schedule', schedule)
-
-    pending = sum(1 for p in publish if not p['play'] and not p['like_count'])
-    sup_count = len({p['supplier'] for p in publish})
-    overdue = sum(1 for s in schedule if s['plan_date'] and s['plan_date'] <= today.isoformat())
-    during_today = sum(1 for s in schedule if s['plan_date'] == today.isoformat())
-    meta = [{
-        'source': '飞书 · 内容营销看板',
-        'month': f'{today.year}-{today.month:02d}',
-        'synced_at': now_iso,
-        'publish_count': len(publish),
-        'schedule_count': len(schedule),
-        'note': f'全表快照：已完成 {len(publish)} 条（{sup_count} 家供应商，其中 {pending} 条数据待回收）；未完成 {len(schedule)} 条（已到期待发 {overdue} 条，其中今日 {during_today} 条）。页面按数据范围卡实时筛选，统计以页面为准。',
-    }]
-    rest_call('POST', '/feishu_sync_meta', meta)
+    stats = save_meta(now_iso, publish, schedule, today, 'full', None)
 
     summary = {
         'date': today.isoformat(),
+        'mode': 'full',
         'publish': len(publish),
         'schedule': len(schedule),
-        'overdue': overdue,
-        'today_due': during_today,
-        'pending': pending,
+        **stats,
     }
-    msg = f"已完成 {len(publish)} 条 / 未完成 {len(schedule)} 条（应发未发 {overdue}，其中今日 {during_today}） / 数据待回收 {pending} 条"
+    msg = f"已完成 {len(publish)} 条 / 未完成 {len(schedule)} 条（应发未发 {stats['overdue']}，其中今日 {stats['today_due']}） / 数据待回收 {stats['pending']} 条"
     out(f"同步完成（{today}）：{msg}")
     out('SYNC_RESULT ' + json.dumps(summary, ensure_ascii=False))
     return summary
 
 
-def main(trigger='manual'):
+def run_incremental(today=None):
+    """增量同步：读飞书全表与云端快照比对，只写有新增/变化/移除的行。"""
+    today = today or date.today()
+    all_rows = fetch_all_records()
+    publish, schedule = build_rows(all_rows)
+    now_iso = datetime.now().astimezone().isoformat(timespec='seconds')
+
+    plans = {}
+    for kind in ('publish', 'schedule'):
+        table, spec = ROW_TABLES[kind]
+        plans[kind] = diff_table(publish if kind == 'publish' else schedule, fetch_cloud_rows(table), spec)
+
+    # 先删（含完成状态流转 / 飞书已删除的多余行），再改，再增
+    for kind in ('publish', 'schedule'):
+        table = ROW_TABLES[kind][0]
+        for row in plans[kind][2]:
+            rest_call('DELETE', f'/{table}?id=eq.{int(row["id"])}')
+    for kind in ('publish', 'schedule'):
+        table, spec = ROW_TABLES[kind]
+        for rid, drow in plans[kind][1]:
+            body = {k: drow.get(k) for k in spec}
+            body['source_id'] = drow['source_id']
+            body['synced_at'] = now_iso
+            rest_call('PATCH', f'/{table}?id=eq.{int(rid)}', body)
+    for kind in ('publish', 'schedule'):
+        table = ROW_TABLES[kind][0]
+        post_chunks(f'/{table}', plans[kind][0])
+
+    inserted = sum(len(plans[k][0]) for k in plans)
+    updated = sum(len(plans[k][1]) for k in plans)
+    removed = sum(len(plans[k][2]) for k in plans)
+    changed = inserted + updated + removed
+    total = len(publish) + len(schedule)
+    unchanged = max(0, total - inserted - updated)
+    detail = f'新增 {inserted} / 更新 {updated} / 移除 {removed}' if changed else ''
+    stats = save_meta(now_iso, publish, schedule, today, 'incremental', changed, detail)
+
+    if changed:
+        msg = f'新增 {inserted} 条 / 更新 {updated} 条 / 移除 {removed} 条（扫描飞书 {total} 条，未变化 {unchanged} 条）'
+    else:
+        msg = f'无变化（扫描飞书 {total} 条，云端快照已是最新）'
+    out(f'增量同步完成（{today}）：{msg}')
+    summary = {
+        'date': today.isoformat(),
+        'mode': 'incremental',
+        'publish': len(publish),
+        'schedule': len(schedule),
+        'inserted': inserted,
+        'updated': updated,
+        'removed': removed,
+        'changed': changed,
+        **stats,
+    }
+    out('SYNC_RESULT ' + json.dumps(summary, ensure_ascii=False))
+    return summary
+
+
+def run_sync(mode='full'):
+    return run_incremental() if mode == 'incremental' else run_full()
+
+
+def main(trigger='manual', mode='full'):
+    label = {'full': '全量同步', 'incremental': '增量同步'}.get(mode, '同步')
     try:
         with sync_lock(wait_seconds=180 if trigger == 'auto' else 8):
-            summary = run_sync()
-        write_log(trigger, True, f"已完成 {summary['publish']} 条 / 未完成 {summary['schedule']} 条 / 数据待回收 {summary['pending']} 条")
+            summary = run_sync(mode)
+        if mode == 'incremental':
+            msg = (f"新增 {summary['inserted']} 条 / 更新 {summary['updated']} 条 / 移除 {summary['removed']} 条"
+                   if summary['changed'] else '无变化')
+        else:
+            msg = f"已完成 {summary['publish']} 条 / 未完成 {summary['schedule']} 条 / 数据待回收 {summary['pending']} 条"
+        write_log(trigger, mode, True, msg)
     except Exception as e:  # noqa: BLE001
-        write_log(trigger, False, str(e))
-        err('同步失败：' + str(e))
+        write_log(trigger, mode, False, str(e))
+        err(f'{label}失败：' + str(e))
         sys.exit(1)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='同步飞书投放数据到云数据库快照')
     parser.add_argument('--trigger', choices=['manual', 'auto'], default='manual', help='触发来源（写入日志用）')
+    parser.add_argument('--mode', choices=['full', 'incremental'], default='full', help='full=全量覆盖；incremental=只写新增/变更/移除的行')
     args = parser.parse_args()
-    main(args.trigger)
+    main(args.trigger, args.mode)
