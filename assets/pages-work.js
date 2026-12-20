@@ -16,11 +16,15 @@
     { v: '14', label: '近14天' },
     { v: '30', label: '近30天' },
     { v: 'month', label: '本月' },
+    { v: 'lastMonth', label: '上月' },
+    { v: 'monthPick', label: '按月份' },
+    { v: 'year', label: '今年' },
     { v: 'custom', label: '自定义日期' },
   ]
   const slicerStates = {
-    analysis: { preset: 'card', start: '', end: '', supplier: '', platform: '', keyword: '' },
-    record: { preset: 'card', start: '', end: '', supplier: '', platform: '', keyword: '' },
+    analysis: { preset: 'card', start: '', end: '', month: '', supplier: '', platform: '', keyword: '' },
+    record: { preset: 'card', start: '', end: '', month: '', supplier: '', platform: '', keyword: '' },
+    overview: { preset: 'card', start: '', end: '', month: '', supplier: '', platform: '', keyword: '' },
   }
 
   function fillSelect(sel, values, firstLabel, current) {
@@ -49,6 +53,10 @@
           <span class="muted">~</span>
           <input type="date" data-f="end" max="${DS.todayStr()}">
         </div>
+        <div class="slicer-field" data-monthpick style="display:none">
+          <label>选择月份</label>
+          <input type="month" data-f="month" max="${DS.todayStr().slice(0, 7)}">
+        </div>
         <div class="slicer-field">
           <label>供应商</label>
           <select data-f="supplier"></select>
@@ -70,19 +78,26 @@
       preset: container.querySelector('[data-f=preset]'),
       start: container.querySelector('[data-f=start]'),
       end: container.querySelector('[data-f=end]'),
+      month: container.querySelector('[data-f=month]'),
       supplier: container.querySelector('[data-f=supplier]'),
       platform: container.querySelector('[data-f=platform]'),
       keyword: container.querySelector('[data-f=keyword]'),
       reset: container.querySelector('[data-f=reset]'),
       dates: container.querySelector('[data-dates]'),
+      monthWrap: container.querySelector('[data-monthpick]'),
     }
+    if (!st.month) st.month = DS.todayStr().slice(0, 7)
 
     function syncDates() {
       const custom = st.preset === 'custom'
+      const pickMonth = st.preset === 'monthPick'
       el.start.disabled = !custom
       el.end.disabled = !custom
+      el.dates.style.display = pickMonth ? 'none' : ''
       el.dates.style.opacity = custom ? '1' : '.6'
-      const r = DS.buildRange(st.preset, st.start, st.end)
+      el.monthWrap.style.display = pickMonth ? '' : 'none'
+      el.month.value = st.month || DS.todayStr().slice(0, 7)
+      const r = DS.buildRange(st.preset, st.start, st.end, st.month)
       el.start.value = r.start
       el.end.value = r.end
       if (custom) { st.start = r.start; st.end = r.end }
@@ -110,6 +125,7 @@
         st.start = el.start.value || DS.todayStr()
         st.end = el.end.value || DS.todayStr()
       }
+      if (st.preset === 'monthPick') st.month = el.month.value || DS.todayStr().slice(0, 7)
       syncDates()
       fire()
     }
@@ -129,6 +145,13 @@
       syncDates()
       fire()
     }
+    el.month.onchange = () => {
+      st.month = el.month.value || DS.todayStr().slice(0, 7)
+      st.preset = 'monthPick'
+      el.preset.value = 'monthPick'
+      syncDates()
+      fire()
+    }
     el.supplier.onchange = () => { st.supplier = el.supplier.value; fire() }
     el.platform.onchange = () => { st.platform = el.platform.value; fire() }
     el.keyword.oninput = () => {
@@ -137,7 +160,7 @@
       kwTimer = setTimeout(fire, 300)
     }
     el.reset.onclick = () => {
-      Object.assign(st, { preset: 'card', start: '', end: '', supplier: '', platform: '', keyword: '' })
+      Object.assign(st, { preset: 'card', start: '', end: '', month: '', supplier: '', platform: '', keyword: '' })
       el.preset.value = 'card'
       el.keyword.value = ''
       el.supplier.value = ''
@@ -287,7 +310,7 @@
       panel.querySelector('#btnSave').disabled = true
       if (kind === '投放') {
         const st = slicerStates.analysis
-        const rng = DS.buildRange(st.preset, st.start, st.end)
+        const rng = DS.buildRange(st.preset, st.start, st.end, st.month)
         const r = await DS.getPublish(rng)
         if (seq !== loadSeq) return
         const rows = DS.filterRows(r.rows, st)
@@ -481,7 +504,7 @@ ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
       }
       try {
         const st = slicerStates.record
-        const rng = DS.buildRange(st.preset, st.start, st.end)
+        const rng = DS.buildRange(st.preset, st.start, st.end, st.month)
         const [pub, sch] = await Promise.all([DS.getPublish(rng), DS.getSchedule()])
         if (seq !== loadSeq) return
         const rows = DS.filterRows(pub.rows, st)
@@ -875,4 +898,8 @@ ${text}
     loadApplied()
     loadSpend()
   }
+
+  /* 切片器给总览页复用（同一套筛选状态与选项加载） */
+  App.mountSlicer = mountSlicer
+  App.slicerState = (key) => slicerStates[key]
 })();

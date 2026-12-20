@@ -7,7 +7,7 @@ const State = {
 }
 
 const NAV = [
-  { group: '入口', items: [{ id: 'home', name: '首页' }] },
+  { group: '入口', items: [{ id: 'home', name: '首页' }, { id: 'overview', name: '内容营销总览' }] },
   {
     group: '干活',
     items: [

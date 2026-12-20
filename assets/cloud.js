@@ -170,11 +170,25 @@ function knowledgeContext(rows, maxChars = 6000) {
 
 /* ---------- 飞书快照（由 scripts/sync_feishu.py 定时/手动同步） ---------- */
 
+/* 单次查询上限 1000 行：按页拉全，避免"今年 / 近90天 / 全部"被截断 */
 async function listFeishuPublish(start, end, columns = '*') {
-  let q = getCloud().database.from('feishu_publish').select(columns)
-  if (start) q = q.gte('publish_date', start)
-  if (end) q = q.lte('publish_date', end)
-  return unwrap(await q.order('publish_date', { ascending: false }))
+  const sb = getCloud().database
+  const PAGE = 1000
+  const all = []
+  for (let from = 0; from < 200000; from += PAGE) {
+    let q = sb.from('feishu_publish').select(columns)
+    if (start) q = q.gte('publish_date', start)
+    if (end) q = q.lte('publish_date', end)
+    const rows = unwrap(
+      await q
+        .order('publish_date', { ascending: false })
+        .order('id', { ascending: false })
+        .range(from, from + PAGE - 1)
+    )
+    all.push(...rows)
+    if (rows.length < PAGE) break
+  }
+  return all
 }
 
 /* 筛选项（供应商/平台）：只取两列，分页拿全，避免被单次 1000 行上限截断 */

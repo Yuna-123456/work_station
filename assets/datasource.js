@@ -93,12 +93,39 @@
 
   function todayStr() { return ymd(todayDate()) }
 
-  /* 切片器的时间选择：preset 为 card/today/N/mouth/custom；custom 用 start/end */
-  function buildRange(preset, start, end) {
+  /* 切片器的时间选择：card/today/N/month/lastMonth/year/monthPick/custom */
+  function buildRange(preset, start, end, month) {
     if (!preset || preset === 'card') return rangeInfo()
     if (preset === 'today') return daysRange(1)
     if (/^\d+$/.test(String(preset))) return daysRange(Number(preset))
     if (preset === 'month') return monthRange()
+    if (preset === 'lastMonth') {
+      const t = todayDate()
+      const first = new Date(t.getFullYear(), t.getMonth() - 1, 1)
+      const last = new Date(t.getFullYear(), t.getMonth(), 0)
+      return { type: 'month', start: ymd(first), end: ymd(last), short: '上月', label: `上月（${ymd(first)} ~ ${ymd(last)}）` }
+    }
+    if (preset === 'year') {
+      const t = todayDate()
+      const first = new Date(t.getFullYear(), 0, 1)
+      return { type: 'year', start: ymd(first), end: ymd(t), short: '今年', label: `今年（${ymd(first)} ~ ${ymd(t)}）` }
+    }
+    if (preset === 'monthPick') {
+      const t = todayDate()
+      const def = `${t.getFullYear()}-${pad2(t.getMonth() + 1)}`
+      const m = /^\d{4}-\d{2}$/.test(String(month || '')) ? String(month) : def
+      const [y, mo] = m.split('-').map(Number)
+      const first = new Date(y, mo - 1, 1)
+      const last = new Date(y, mo, 0)
+      return {
+        type: 'monthPick',
+        month: m,
+        start: ymd(first),
+        end: ymd(last),
+        short: m,
+        label: `${y}年${mo}月（${ymd(first)} ~ ${ymd(last)}）`,
+      }
+    }
     let s = start
     let e = end
     if (!s || !e) {
@@ -210,7 +237,8 @@
         if (hasSnapshot) return { rows: [], isDemo: false, error: null, meta, range: rng }
         return { rows: window.DemoData.publish, isDemo: true, error: UNSYNCED, meta, range: rng }
       }
-      return { rows: rows.map(normalizePublish), isDemo: false, error: null, meta, range: rng }
+      const list = rows.map(normalizePublish).sort((a, b) => String(b.publish_date).localeCompare(String(a.publish_date)))
+      return { rows: list, isDemo: false, error: null, meta, range: rng }
     } catch (e) {
       const meta = await metaOrNull()
       return { rows: window.DemoData.publish, isDemo: true, error: '读取飞书快照失败：' + (e.message || e), meta, range: rng }
