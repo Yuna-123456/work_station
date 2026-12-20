@@ -7,7 +7,8 @@
   python scripts/serve.py --port 8000
 
 接口：
-  POST /api/sync  → 运行 scripts/sync_feishu.py，把飞书最新数据写入云端快照表
+  POST /api/sync      → 运行 scripts/sync_feishu.py，把飞书最新数据写入云端快照表
+  GET  /api/schedule  → 查询每天 21:00 自动同步计划任务的状态（由 scripts/daily_sync.py 注册）
 页面上的「拉取飞书数据」按钮会先调用这个接口；如果当前不是用本脚本启动的
 （例如在 WorkBuddy 侧边栏的静态预览里），按钮会自动退化为读取最近一次同步快照。
 """
@@ -18,10 +19,31 @@ import os
 import subprocess
 import sys
 import threading
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+import daily_sync  # noqa: E402
+
 SYNC_SCRIPT = os.path.join(ROOT, 'scripts', 'sync_feishu.py')
 SYNC_LOCK = threading.Lock()
+SCHEDULE_TTL = 120
+_schedule_cache = {'at': 0.0, 'data': None}
+
+
+def schedule_status():
+    now = time.time()
+    if _schedule_cache['data'] is not None and now - _schedule_cache['at'] < SCHEDULE_TTL:
+        return _schedule_cache['data']
+    try:
+        data = daily_sync.get_status()
+    except Exception as e:  # noqa: BLE001
+        data = {'ok': False, 'installed': False, 'error': str(e)[-300:]}
+    _schedule_cache['at'] = now
+    _schedule_cache['data'] = data
+    return data
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -43,6 +65,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_GET(self):
+        path = self.path.split('?', 1)[0]
+        if path == '/api/schedule':
+            self._send_json(200, schedule_status())
+            return
+        super().do_GET()
+
     def do_POST(self):
         path = self.path.split('?', 1)[0]
         if path != '/api/sync':
@@ -53,7 +82,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         try:
             proc = subprocess.run(
-                [sys.executable, SYNC_SCRIPT],
+                [sys.executable, SYNC_SCRIPT, '--trigger', 'manual'],
                 cwd=ROOT, capture_output=True, text=True,
                 encoding='utf-8', errors='replace', timeout=240,
             )
@@ -63,7 +92,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._send_json(200, {'ok': True, 'message': message})
             else:
                 err = (proc.stderr or proc.stdout or '同步失败').strip().splitlines()
-                self._send_json(500, {'ok': False, 'error': err[-1][-300:] if err else '同步失败'})
+                message = err[-1][-300:] if err else '同步失败'
+                code = 409 if '已有同步任务' in message else 500
+                self._send_json(code, {'ok': False, 'error': message})
         except Exception as e:  # noqa: BLE001
             self._send_json(500, {'ok': False, 'error': str(e)})
         finally:

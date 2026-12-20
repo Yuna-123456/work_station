@@ -9,6 +9,7 @@
 secrets.*
 
 # 缓存与依赖
+logs/
 __pycache__/
 *.pyc
 node_modules/

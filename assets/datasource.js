@@ -273,6 +273,43 @@
     }
   }
 
+  /* 每天自动同步的计划任务状态（异步刷新后回填到横幅，不阻塞页面渲染） */
+  let scheduleCache
+  let scheduleFetchedAt = 0
+  function scheduleLineHtml() {
+    const info = scheduleCache
+    if (!info || info.ok === false) return ''
+    if (info.installed) {
+      const at = info.at || '21:00'
+      const next = info.nextRun ? ` · 下次 ${App.esc(info.nextRun)}` : ''
+      return `<span class="tag green">自动同步</span> 每天 ${App.esc(at)} 由本机计划任务拉取飞书${next}`
+    }
+    return '自动同步未开启：在项目目录运行 python scripts/daily_sync.py install 可注册每天 21:00 拉取'
+  }
+
+  function updateScheduleNodes() {
+    if (typeof document === 'undefined') return
+    const html = scheduleLineHtml()
+    document.querySelectorAll('[data-schedule-line]').forEach((el) => {
+      el.innerHTML = html
+      el.style.display = html ? '' : 'none'
+    })
+  }
+
+  async function refreshSchedule(force) {
+    if (!force && scheduleCache !== undefined && Date.now() - scheduleFetchedAt < 60000) return scheduleCache
+    let info = null
+    try {
+      info = typeof Cloud.loadScheduleInfo === 'function' ? await Cloud.loadScheduleInfo() : null
+    } catch (e) {
+      info = null
+    }
+    scheduleCache = info
+    scheduleFetchedAt = Date.now()
+    updateScheduleNodes()
+    return info
+  }
+
   /* 当前范围统计（前端按筛选后的行实时计算，不读同步脚本写的全表数字） */
   function liveBanner(meta, range, stats) {
     const when = meta && meta.synced_at ? App.fmtDate(meta.synced_at) : '刚刚'
@@ -295,6 +332,8 @@
     const rangeLine = range
       ? `<div class="small" style="margin-top:8px">当前统计范围：<span class="tag purple">${App.esc(range.label)}</span></div>`
       : ''
+    const schHtml = scheduleLineHtml()
+    const schLine = `<div class="small" data-schedule-line style="margin-top:6px${schHtml ? '' : ';display:none'}">${schHtml}</div>`
     return `
       <div class="card deep" style="padding:14px 18px;margin-bottom:20px;border-color:rgba(57,255,136,.22)">
         <div class="row-between" style="flex-wrap:wrap">
@@ -306,6 +345,7 @@
         </div>
         ${statLine}
         ${rangeLine}
+        ${schLine}
       </div>`
   }
 
@@ -370,6 +410,7 @@
     getFacets, peekFacets, filterRows, filterLabel,
     getMissing, computeMissing,
     syncFromFeishu,
+    refreshSchedule,
     liveBanner, demoBanner,
     summarize, bySupplier,
   }

@@ -223,6 +223,24 @@ async function listFeishuSchedule() {
   )
 }
 
+/* 每天自动同步的计划任务状态（本地启动器查询 Windows 任务计划）；非本地服务打开时返回 null */
+async function loadScheduleInfo() {
+  try {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null
+    try {
+      const res = await fetch('/api/schedule', ctrl ? { signal: ctrl.signal } : undefined)
+      if (!res.ok) return null
+      const data = await res.json()
+      return data && typeof data === 'object' ? data : null
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  } catch (e) {
+    return null
+  }
+}
+
 async function loadFeishuMeta() {
   const rows = unwrap(
     await getCloud().database.from('feishu_sync_meta').select('*').order('synced_at', { ascending: false }).limit(1)
@@ -288,6 +306,7 @@ window.Cloud = {
   listFeishuFacets,
   listFeishuSchedule,
   loadFeishuMeta,
+  loadScheduleInfo,
   requestSync,
   runAI,
   describeAIError,

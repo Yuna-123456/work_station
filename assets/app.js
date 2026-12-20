@@ -204,6 +204,10 @@ async function renderPage() {
     main.innerHTML = `<div class="empty-state">页面不存在</div>`
     return
   }
+  // 异步刷新定时同步任务状态（后台完成后回填横幅，不阻塞页面）
+  if (window.DataSource && typeof window.DataSource.refreshSchedule === 'function') {
+    window.DataSource.refreshSchedule().catch(() => null)
+  }
   // 进入任何页面前重读三张卡：在别处改了数据范围卡，这里切回来就按新范围取数
   try {
     const cards = await Cloud.loadCards()

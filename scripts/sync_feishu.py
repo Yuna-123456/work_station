@@ -2,8 +2,13 @@
 # -*- coding: utf-8 -*-
 """把飞书「内容营销看板」同步到工作台云数据库快照表。
 
-用法：python scripts/sync_feishu.py
+用法：
+  python scripts/sync_feishu.py                 # 手动同步
+  python scripts/sync_feishu.py --trigger auto  # 定时任务调用（写入日志时标记 auto）
 依赖：本机已登录 lark-cli（WorkBuddy 飞书连接器）；仅用 Python 标准库。
+
+定时同步：由 Windows 计划任务每天 21:00 调用本脚本（见 scripts/daily_sync.py），
+日志追加到 logs/sync.log；脚本内用文件锁防止与手动「拉取飞书数据」同时写表。
 
 同步语义（2026-12-20 修正）：
   - 是否已发布以飞书「完成情况」勾选为准（True=已发布），不再用"有没有标题"猜；
@@ -13,6 +18,8 @@
 时间窗不写死在同步脚本里：用户在「我的档案 → 数据范围卡」改默认时间范围后，
 页面下一次拉取立即按新范围筛选，无需重新设计同步。
 """
+import argparse
+import contextlib
 import json
 import os
 import re
@@ -20,9 +27,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import date, datetime
 import urllib.error
 import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LOG_DIR = os.path.join(ROOT, 'logs')
+LOG_FILE = os.path.join(LOG_DIR, 'sync.log')
+LOCK_FILE = os.path.join(LOG_DIR, 'sync.lock')
 
 BASE_TOKEN = 'CCXYbh7P3aE1m4s53k3c4prUnDK'
 TABLE_ID = 'tblzqoCcicnCGp3b'
@@ -32,8 +45,37 @@ CLOUD_KEY = 'wbpk_Abo9uVxIBFApiEgC1AnH7Z_0eTg6fR7CHh6Gk0rzrhVqWHrzWi3cDkk'
 REST = CLOUD_ENDPOINT + '/.cloud/database/rest'
 
 
+def lark_env():
+    """计划任务运行时没有 WorkBuddy 注入的 PATH，这里补上 lark-cli 与 node 所在目录。"""
+    env = os.environ.copy()
+    home = os.path.expanduser('~')
+    extra = []
+    pkgs = os.path.join(home, '.workbuddy', 'binaries', 'node', 'cli-connector-packages')
+    if os.path.isdir(pkgs):
+        extra.append(pkgs)
+    versions = os.path.join(home, '.workbuddy', 'binaries', 'node', 'versions')
+    if os.path.isdir(versions):
+        found = []
+        for name in os.listdir(versions):
+            node_exe = os.path.join(versions, name, 'node.exe')
+            if os.path.isfile(node_exe):
+                found.append((name, os.path.dirname(node_exe)))
+        if found:
+            found.sort(key=lambda x: [int(p) if p.isdigit() else 0 for p in re.split(r'[.-]', x[0])], reverse=True)
+            extra.append(found[0][1])
+    if extra:
+        env['PATH'] = os.pathsep.join(extra + [env.get('PATH', '')])
+    return env
+
+
 def lark_cmd(args):
-    exe = shutil.which('lark-cli.cmd') or shutil.which('lark-cli')
+    home = os.path.expanduser('~')
+    candidates = [
+        shutil.which('lark-cli.cmd'),
+        shutil.which('lark-cli'),
+        os.path.join(home, '.workbuddy', 'binaries', 'node', 'cli-connector-packages', 'lark-cli.cmd'),
+    ]
+    exe = next((c for c in candidates if c and os.path.exists(c)), None)
     if not exe:
         raise RuntimeError('未找到 lark-cli，请确认 WorkBuddy 飞书连接器可用')
     if os.name == 'nt' and exe.lower().endswith('.cmd'):
@@ -53,7 +95,7 @@ def fetch_all_records():
                 '--limit', '2000', '--offset', str(offset), '--format', 'ndjson',
                 '--output', out, '--overwrite', '--as', 'user',
             ]
-            proc = subprocess.run(lark_cmd(args), capture_output=True, text=True, encoding='utf-8', errors='replace')
+            proc = subprocess.run(lark_cmd(args), capture_output=True, text=True, encoding='utf-8', errors='replace', env=lark_env())
             if proc.returncode != 0 or not os.path.exists(out):
                 raise RuntimeError('读取飞书失败：' + (proc.stderr or proc.stdout or '')[-400:])
             page = []
@@ -141,7 +183,78 @@ def extract_url(v):
     return m.group(0) if m else s
 
 
-def main():
+def out(msg):
+    """pythonw 下 sys.stdout 为 None，避免写控制台失败影响同步。"""
+    try:
+        print(msg, flush=True)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def err(msg):
+    try:
+        print(msg, file=sys.stderr, flush=True)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def write_log(trigger, ok, message):
+    os.makedirs(LOG_DIR, exist_ok=True)
+    try:
+        if os.path.exists(LOG_FILE) and os.path.getsize(LOG_FILE) > 2 * 1024 * 1024:
+            os.replace(LOG_FILE, LOG_FILE + '.1')
+    except OSError:
+        pass
+    ts = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    try:
+        with open(LOG_FILE, 'a', encoding='utf-8') as f:
+            f.write(f'[{ts}] [{trigger}] {"成功" if ok else "失败"}：{message}\n')
+    except OSError:
+        pass
+
+
+@contextlib.contextmanager
+def sync_lock(wait_seconds=0):
+    """跨进程互斥（手动拉取 vs 计划任务）。进程退出时系统自动释放文件锁，不会残留死锁。"""
+    os.makedirs(LOG_DIR, exist_ok=True)
+    f = open(LOCK_FILE, 'a+b')
+    got = False
+    deadline = time.time() + max(0, wait_seconds)
+    while True:
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            got = True
+            break
+        except OSError:
+            if time.time() >= deadline:
+                break
+            time.sleep(2)
+    if not got:
+        f.close()
+        raise RuntimeError('已有同步任务正在进行，本次跳过')
+    try:
+        yield
+    finally:
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        f.close()
+
+
+def run_sync():
     today = date.today()
     all_rows = fetch_all_records()
 
@@ -216,13 +329,25 @@ def main():
         'today_due': during_today,
         'pending': pending,
     }
-    print(f"同步完成（{today}）：已完成 {len(publish)} 条 / 未完成 {len(schedule)} 条（应发未发 {overdue}，其中今日 {during_today}） / 数据待回收 {pending} 条")
-    print('SYNC_RESULT ' + json.dumps(summary, ensure_ascii=False))
+    msg = f"已完成 {len(publish)} 条 / 未完成 {len(schedule)} 条（应发未发 {overdue}，其中今日 {during_today}） / 数据待回收 {pending} 条"
+    out(f"同步完成（{today}）：{msg}")
+    out('SYNC_RESULT ' + json.dumps(summary, ensure_ascii=False))
+    return summary
+
+
+def main(trigger='manual'):
+    try:
+        with sync_lock(wait_seconds=180 if trigger == 'auto' else 8):
+            summary = run_sync()
+        write_log(trigger, True, f"已完成 {summary['publish']} 条 / 未完成 {summary['schedule']} 条 / 数据待回收 {summary['pending']} 条")
+    except Exception as e:  # noqa: BLE001
+        write_log(trigger, False, str(e))
+        err('同步失败：' + str(e))
+        sys.exit(1)
 
 
 if __name__ == '__main__':
-    try:
-        main()
-    except Exception as e:
-        print('同步失败：' + str(e), file=sys.stderr)
-        sys.exit(1)
+    parser = argparse.ArgumentParser(description='同步飞书投放数据到云数据库快照')
+    parser.add_argument('--trigger', choices=['manual', 'auto'], default='manual', help='触发来源（写入日志用）')
+    args = parser.parse_args()
+    main(args.trigger)
