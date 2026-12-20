@@ -1,13 +1,94 @@
-/* 数据接入层：飞书连接器已授权，由 scripts/sync_feishu.py 把「内容营销看板」
- * 同步到云数据库快照表（feishu_publish / feishu_schedule / feishu_sync_meta）。
- * 页面只读快照；快照为空时才退回演示数据并明确标注。
+/* 数据接入层：
+ * 1) 飞书连接器由 scripts/sync_feishu.py（或本地启动器 POST /api/sync）同步到云数据库快照表
+ *    （feishu_publish 已完成 / feishu_schedule 未完成 / feishu_sync_meta 同步信息）。
+ * 2) 「我的档案 → 数据范围卡」里写的时间范围会被真正解析并生效（如"默认近1天"），
+ *    页面按这个范围去云数据库筛选快照；改完卡再拉取，数据范围立刻跟着变。
+ * 3) 快照为空时才退回演示数据并明确标注。
  */
 (function () {
-  const UNSYNCED = '飞书已授权，但云端还没有同步快照；在 WorkBuddy 里说「同步飞书数据」即可拉取'
+  const UNSYNCED = '飞书已授权，但云端还没有同步快照；点「拉取飞书数据」或运行 python scripts/sync_feishu.py 即可拉取'
 
   function num(v) {
     const n = Number(v)
     return isFinite(n) ? n : 0
+  }
+
+  function pad2(n) { return String(n).padStart(2, '0') }
+  function ymd(d) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}` }
+  function todayDate() {
+    const n = new Date()
+    return new Date(n.getFullYear(), n.getMonth(), n.getDate())
+  }
+  function addDays(d, n) {
+    const x = new Date(d.getFullYear(), d.getMonth(), d.getDate())
+    x.setDate(x.getDate() + n)
+    return x
+  }
+
+  function monthRange(note) {
+    const today = todayDate()
+    const start = new Date(today.getFullYear(), today.getMonth(), 1)
+    return {
+      type: 'month',
+      start: ymd(start),
+      end: ymd(today),
+      short: '本月',
+      label: `本月（${ymd(start)} ~ ${ymd(today)}）`,
+      note: note || '',
+    }
+  }
+
+  function daysRange(n, rawText) {
+    n = Math.max(1, Math.floor(n))
+    const today = todayDate()
+    const start = addDays(today, -(n - 1))
+    return {
+      type: 'days',
+      days: n,
+      start: ymd(start),
+      end: ymd(today),
+      short: `近${n}天`,
+      label: n === 1 ? `近1天（${ymd(today)} 当天）` : `近${n}天（${ymd(start)} ~ ${ymd(today)}）`,
+      note: rawText ? '' : '',
+    }
+  }
+
+  /* 从数据范围卡里解析默认时间范围；解析不到时按本月 */
+  function parseRange(text) {
+    const raw = String(text || '')
+    const today = todayDate()
+    const CN = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 }
+    const cn = (s) => (/^\d+$/.test(s) ? Number(s) : CN[s] || null)
+    let m
+
+    if (/昨天|昨日/.test(raw)) {
+      const y = addDays(today, -1)
+      const d = ymd(y)
+      return { type: 'days', days: 1, start: d, end: d, short: '昨天', label: `昨天（${d}）` }
+    }
+    if ((m = raw.match(/(?:近|最近|过去)\s*(\d+|[一二两三四五六七八九十]+)\s*(?:天|日)/))) {
+      const n = cn(m[1])
+      if (n) return daysRange(n, raw)
+    }
+    if ((m = raw.match(/(?:近|最近|过去)\s*(\d+|[一二两三四五六七八九十]+)\s*(?:周|星期)/))) {
+      const n = cn(m[1])
+      if (n) return daysRange(n * 7, raw)
+    }
+    if (/(近一周|最近一周|近1周|本周|这周|本星期)/.test(raw)) return daysRange(7, raw)
+    if (/(今天|今日|当日|当天)/.test(raw)) return daysRange(1, raw)
+    if ((m = raw.match(/(?:近|最近|过去)\s*(\d+|[一二两三四五六七八九十]+)\s*个?月/))) {
+      const n = cn(m[1])
+      if (n) return daysRange(n * 30, raw)
+    }
+    if (/(本月|当月|这个月|近一月|近一个月|最近一月|最近一个月|近30天)/.test(raw)) {
+      return monthRange(raw ? '' : '')
+    }
+    return monthRange('数据范围卡里没写时间范围，先按本月')
+  }
+
+  function rangeInfo() {
+    const text = (App.State && App.State.cards && App.State.cards.datarange) || ''
+    return parseRange(text)
   }
 
   function normalizePublish(r) {
@@ -41,33 +122,6 @@
     }
   }
 
-  /* 统一返回结构：{ rows, error }；rows 为 null 表示当前不可用 */
-  async function readFeishu(kind) {
-    try {
-      if (kind === 'publish') {
-        const rows = await Cloud.listFeishuPublish()
-        if (!rows.length) return { rows: null, error: UNSYNCED }
-        return { rows: rows.map(normalizePublish), error: null }
-      }
-      if (kind === 'schedule') {
-        const rows = await Cloud.listFeishuSchedule()
-        if (!rows.length) {
-          const pub = await Cloud.listFeishuPublish()
-          if (!pub.length) return { rows: null, error: UNSYNCED }
-          return { rows: [], error: null }
-        }
-        return { rows: rows.map(normalizeSchedule), error: null }
-      }
-      if (kind === 'competitors') {
-        // 飞书里暂无竞品内容表，竞品分析先保留演示数据
-        return { rows: null, error: '竞品数据暂未接入飞书表，当前展示演示数据' }
-      }
-      return { rows: null, error: '未知数据类型' }
-    } catch (e) {
-      return { rows: null, error: '读取飞书快照失败：' + (e.message || e) }
-    }
-  }
-
   async function metaOrNull() {
     try {
       return await Cloud.loadFeishuMeta()
@@ -76,27 +130,88 @@
     }
   }
 
-  async function getPublish() {
-    const [r, meta] = await Promise.all([readFeishu('publish'), metaOrNull()])
-    if (r.rows) return { rows: r.rows, isDemo: false, error: null, meta }
-    return { rows: window.DemoData.publish, isDemo: true, error: r.error, meta }
+  /* 已完成记录：按数据范围卡的时间窗向云数据库查询（服务端按日期过滤） */
+  async function getPublish(range) {
+    const rng = range || rangeInfo()
+    try {
+      const [rows, meta] = await Promise.all([
+        Cloud.listFeishuPublish(rng.start, rng.end),
+        metaOrNull(),
+      ])
+      const hasSnapshot = meta && (Number(meta.publish_count) > 0 || Number(meta.schedule_count) > 0)
+      if (!rows.length) {
+        if (hasSnapshot) return { rows: [], isDemo: false, error: null, meta, range: rng }
+        return { rows: window.DemoData.publish, isDemo: true, error: UNSYNCED, meta, range: rng }
+      }
+      return { rows: rows.map(normalizePublish), isDemo: false, error: null, meta, range: rng }
+    } catch (e) {
+      const meta = await metaOrNull()
+      return { rows: window.DemoData.publish, isDemo: true, error: '读取飞书快照失败：' + (e.message || e), meta, range: rng }
+    }
   }
 
+  /* 未完成记录：一次性取回全部（数量小），由前端按"计划日期 ≤ 今天"判定应发未发 */
   async function getSchedule() {
-    const [r, meta] = await Promise.all([readFeishu('schedule'), metaOrNull()])
-    if (r.rows) return { rows: r.rows, isDemo: false, error: null, meta }
-    return { rows: window.DemoData.schedule, isDemo: true, error: r.error, meta }
+    try {
+      const [rows, meta] = await Promise.all([Cloud.listFeishuSchedule(), metaOrNull()])
+      const hasSnapshot = meta && (Number(meta.publish_count) > 0 || Number(meta.schedule_count) > 0)
+      if (!rows.length && !hasSnapshot) {
+        return { rows: window.DemoData.schedule, isDemo: true, error: UNSYNCED, meta }
+      }
+      return { rows: rows.map(normalizeSchedule), isDemo: false, error: null, meta }
+    } catch (e) {
+      const meta = await metaOrNull()
+      return { rows: window.DemoData.schedule, isDemo: true, error: '读取飞书快照失败：' + (e.message || e), meta }
+    }
   }
 
   async function getCompetitors() {
-    const r = await readFeishu('competitors')
-    if (r.rows) return { rows: r.rows, isDemo: false, error: null }
-    return { rows: window.DemoData.competitors, isDemo: true, error: r.error }
+    // 飞书里暂无竞品内容表，竞品分析先保留演示数据
+    return { rows: window.DemoData.competitors, isDemo: true, error: '竞品数据暂未接入飞书表，当前展示演示数据' }
   }
 
-  function liveBanner(meta) {
+  /* 应发未发：未完成（完成情况未勾选）且计划日期 ≤ 今天。
+   * 说明：飞书里已完成与未完成是同一行记录的两种状态，所以未完成表里的
+   * 每一条本身就是"应发未发"，不需要再跟已发布表按账号去猜。
+   * 范围：只盯本月（以及数据范围卡更早的起点），避免把几个月前没人管的
+   * 历史遗留记录天天挂出来当"漏更"。 */
+  function getMissing(schedule, range) {
+    const today = (range && range.end) || ymd(todayDate())
+    const monthStart = today.slice(0, 8) + '01'
+    const from = range && range.start && range.start < monthStart ? range.start : monthStart
+    return (schedule || [])
+      .filter((s) => s.plan_date && s.plan_date >= from && s.plan_date <= today)
+      .map((s) => ({
+        supplier: s.supplier,
+        account: s.account,
+        platform: s.platform,
+        plan_date: s.plan_date,
+        overdue: s.plan_date < today,
+        dueToday: s.plan_date === today,
+      }))
+      .sort((a, b) => String(a.plan_date).localeCompare(String(b.plan_date)))
+  }
+
+  /* 兼容旧调用：带 range 时按新口径；不带 range 时按数据范围卡 */
+  function computeMissing(schedule, publish) {
+    return getMissing(schedule, rangeInfo())
+  }
+
+  async function syncFromFeishu() {
+    try {
+      const r = await Cloud.requestSync()
+      return { ok: true, message: r.message || '已从飞书同步最新数据' }
+    } catch (e) {
+      return { ok: false, reason: e.message || '当前运行方式不支持实时拉取' }
+    }
+  }
+
+  function liveBanner(meta, range) {
     const when = meta && meta.synced_at ? App.fmtDate(meta.synced_at) : '刚刚'
     const note = meta && meta.note ? meta.note : ''
+    const rangeLine = range
+      ? `<div class="small" style="margin-top:8px">当前统计范围：<span class="tag purple">${App.esc(range.label)}</span></div>`
+      : ''
     return `
       <div class="card deep" style="padding:14px 18px;margin-bottom:20px;border-color:rgba(57,255,136,.22)">
         <div class="row-between" style="flex-wrap:wrap">
@@ -106,6 +221,7 @@
           </div>
           <span class="small muted">${App.esc(note || '当前为最近一次同步的数据')}</span>
         </div>
+        ${rangeLine}
       </div>`
   }
 
@@ -121,14 +237,6 @@
           <span class="small muted">在 WorkBuddy 里说「同步飞书数据」后这里会显示真实数据</span>
         </div>
       </div>`
-  }
-
-  /* 漏更比对：应发清单 vs 实际发布 */
-  function computeMissing(schedule, publish) {
-    const published = new Set(publish.map((p) => `${p.supplier}|${p.account}`))
-    return schedule
-      .filter((s) => !published.has(`${s.supplier}|${s.account}`))
-      .map((s) => ({ supplier: s.supplier, account: s.account, platform: s.platform, plan_date: s.plan_date || '' }))
   }
 
   /* 汇总指标（播放单位为万；评赞比 = 评论量 ÷ 点赞量） */
@@ -174,7 +282,10 @@
 
   window.DataSource = {
     getPublish, getSchedule, getCompetitors,
+    rangeInfo, parseRange, monthRange,
+    getMissing, computeMissing,
+    syncFromFeishu,
     liveBanner, demoBanner,
-    computeMissing, summarize, bySupplier,
+    summarize, bySupplier,
   }
 })();

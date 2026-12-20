@@ -170,10 +170,27 @@ function knowledgeContext(rows, maxChars = 6000) {
 
 /* ---------- 飞书快照（由 scripts/sync_feishu.py 定时/手动同步） ---------- */
 
-async function listFeishuPublish() {
-  return unwrap(
-    await getCloud().database.from('feishu_publish').select('*').order('publish_date', { ascending: false })
-  )
+async function listFeishuPublish(start, end) {
+  let q = getCloud().database.from('feishu_publish').select('*')
+  if (start) q = q.gte('publish_date', start)
+  if (end) q = q.lte('publish_date', end)
+  return unwrap(await q.order('publish_date', { ascending: false }))
+}
+
+/* 让本地启动器（scripts/serve.py）去飞书实时同步；非本地服务启动时会抛错，由上层降级读快照 */
+async function requestSync() {
+  let res
+  try {
+    res = await fetch('/api/sync', { method: 'POST' })
+  } catch (e) {
+    throw new Error('当前页面不是由本地启动器打开的，无法实时拉取飞书')
+  }
+  let data = null
+  try { data = await res.json() } catch (e) { /* 静态服务返回的不是 JSON */ }
+  if (!res.ok || !data || !data.ok) {
+    throw new Error((data && data.error) || `页面服务不支持实时拉取（HTTP ${res.status}），请用 python scripts/serve.py 启动`)
+  }
+  return data
 }
 
 async function listFeishuSchedule() {
@@ -246,6 +263,7 @@ window.Cloud = {
   listFeishuPublish,
   listFeishuSchedule,
   loadFeishuMeta,
+  requestSync,
   runAI,
   describeAIError,
 }

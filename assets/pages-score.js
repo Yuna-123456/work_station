@@ -43,9 +43,9 @@
       try {
         const [archives, pub] = await Promise.all([
           Cloud.listArchives('all'),
-          DS.getPublish(),
+          DS.getPublish(DS.monthRange()),
         ])
-        demoSlot.innerHTML = pub.isDemo ? DS.demoBanner(pub.error) : DS.liveBanner(pub.meta)
+        demoSlot.innerHTML = pub.isDemo ? DS.demoBanner(pub.error) : DS.liveBanner(pub.meta, pub.range)
 
         const reviewCount = archives.filter((a) => a.archive_type === 'review').length
         const recordCount = archives.filter((a) => a.archive_type === 'record').length

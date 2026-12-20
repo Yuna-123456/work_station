@@ -4,7 +4,7 @@
   const DS = window.DataSource
 
   function sourceBanner(r) {
-    return r.isDemo ? DS.demoBanner(r.error) : DS.liveBanner(r.meta)
+    return r.isDemo ? DS.demoBanner(r.error) : DS.liveBanner(r.meta, r.range)
   }
 
   /* 通用：AI 结果区 + 存档动作 */
@@ -93,7 +93,7 @@
       <div class="page-head">
         <div>
           <h1 class="page-title">数据分析</h1>
-          <p class="page-desc">三张卡自动带入，不用再交代背景。选类型 → 开始分析 → 复核 → 存档。</p>
+          <p class="page-desc">三张卡自动带入，不用再交代背景。投放分析按「数据范围卡」的默认时间范围取数。</p>
         </div>
         <div class="inline">
           <button class="btn btn-sm ${kind === '投放' ? 'btn-primary' : 'btn-ghost'}" data-kind="投放">投放分析</button>
@@ -142,10 +142,21 @@
         const r = await DS.getPublish()
         dataset = r
         demoSlot.innerHTML = sourceBanner(r)
+        const rng = r.range
         const s = DS.summarize(r.rows)
+        if (!r.rows.length) {
+          dataBox.innerHTML = `
+            <div class="card-label">本次数据概览 · <span class="tag purple">${esc(rng.label)}</span></div>
+            <div class="empty-state">这个时间范围内还没有已发布的投放记录。想看得更长，可在「我的档案 → 数据范围卡」调整默认时间范围（例如改成"默认近7天"）。</div>
+            <div class="card-foot">${esc(rng.note || '时间范围来自数据范围卡')}</div>
+          `
+          btnRun.disabled = true
+          return
+        }
+        btnRun.disabled = false
         const topRows = [...r.rows].sort((a, b) => b.play - a.play).slice(0, 12)
         dataBox.innerHTML = `
-          <div class="card-label">本次数据概览</div>
+          <div class="card-label">本次数据概览 · <span class="tag purple">${esc(rng.label)}</span></div>
           <div class="grid grid-4" style="margin-top:6px">
             <div class="card deep"><div class="card-label">发布条数</div><div class="metric sm">${s.count}<span class="metric-unit">条</span></div></div>
             <div class="card deep"><div class="card-label">总播放</div><div class="metric sm">${fmtNum(s.play)}<span class="metric-unit">万</span></div></div>
@@ -166,7 +177,7 @@
                 </tr>`).join('')}
             </tbody>
           </table>
-          <div class="card-foot">共 ${s.count} 条，展示播放量前 ${topRows.length} 条${s.pending ? `；其中 ${s.pending} 条数据待回收` : ''}。评赞比 = 评论量 ÷ 点赞量</div>
+          <div class="card-foot">时间范围来自数据范围卡：${esc(rng.label)}${rng.note ? '（' + esc(rng.note) + '）' : ''}。共 ${s.count} 条，展示播放量前 ${topRows.length} 条${s.pending ? `；其中 ${s.pending} 条数据待回收` : ''}。评赞比 = 评论量 ÷ 点赞量</div>
         `
       } else {
         const r = await DS.getCompetitors()
@@ -194,17 +205,18 @@
     }
 
     btnRun.onclick = async () => {
-      if (!dataset) return
+      if (!dataset || !dataset.rows.length) return
       btnRun.disabled = true
       ai.start()
       try {
         let dataText
         if (kind === '投放') {
+          const rng = dataset.range
           const s = DS.summarize(dataset.rows)
           const sup = DS.bySupplier(dataset.rows)
           const top = [...dataset.rows].sort((a, b) => b.play - a.play).slice(0, 15)
-          dataText = `投放数据（${s.count} 条，${s.pending} 条数据待回收）：
-本月概览：总播放 ${s.play.toFixed(1)} 万｜总点赞 ${s.like}｜总评论 ${s.comment}｜总花费 ${s.cost} 元｜评赞比 ${(s.ratio * 100).toFixed(2)}%
+          dataText = `投放数据（时间范围：${rng.label}；${s.count} 条，${s.pending} 条数据待回收）：
+概览：总播放 ${s.play.toFixed(1)} 万｜总点赞 ${s.like}｜总评论 ${s.comment}｜总花费 ${s.cost} 元｜评赞比 ${(s.ratio * 100).toFixed(2)}%
 按供应商汇总：
 ${sup.map((x) => `${x.supplier}｜发布${x.count}条｜播放${x.play.toFixed(1)}万｜点赞${x.like}｜评论${x.comment}｜费用${x.cost}元｜评赞比${(x.ratio * 100).toFixed(2)}%`).join('\n')}
 播放量前 ${top.length} 条：
@@ -220,7 +232,7 @@ ${top.map((p) => `${p.supplier}｜${p.account}｜${p.platform}｜播放${p.play}
 
         const user = `${App.cardContext()}
 
-【本次任务】${kind}分析
+【本次任务】${kind}分析${kind === '投放' ? `（数据时间范围：${dataset.range.label}，来自数据范围卡）` : ''}
 ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
 【数据】${dataset.isDemo ? '（当前为演示数据）\n' : '\n'}${dataText}
 
@@ -244,7 +256,7 @@ ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
       <div class="page-head">
         <div>
           <h1 class="page-title">数据记录</h1>
-          <p class="page-desc">读取飞书本月已发布与应发清单，找出应发未发的账号。催更动作在企业微信完成。</p>
+          <p class="page-desc">按「数据范围卡」的默认时间范围，读取飞书已完成记录与应发未发名单。催更动作在企业微信完成。</p>
         </div>
         <button class="btn btn-primary" id="btnPull">拉取飞书数据</button>
       </div>
@@ -253,7 +265,7 @@ ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
         <div class="card dark" id="missBox"></div>
         <div class="card" id="recBox"></div>
       </div>
-      ${aiPanel('当日记录整理结果')}
+      ${aiPanel('记录整理结果')}
     `
 
     const demoSlot = main.querySelector('#demoSlot')
@@ -261,7 +273,7 @@ ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
     const recBox = main.querySelector('#recBox')
     const btnPull = main.querySelector('#btnPull')
     const panel = main.querySelector('#aiPanel')
-    let missing = []
+    let busy = false
 
     const ai = bindAI(panel, {
       type: 'record',
@@ -271,92 +283,132 @@ ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
     panel.querySelector('#btnSave').onclick = ai.save
 
     missBox.innerHTML = `<div class="card-label">漏更提醒</div>
-      <div class="empty-state">点击"拉取飞书数据"后显示</div>`
-    recBox.innerHTML = `<div class="card-label">当日发布记录</div>
-      <div class="empty-state">点击"拉取飞书数据"后显示</div>`
+      <div class="empty-state">读取中…</div>`
+    recBox.innerHTML = `<div class="card-label">发布记录</div>
+      <div class="empty-state">读取中…</div>`
 
-    btnPull.onclick = async () => {
+    async function load({ live = false, analyze = false } = {}) {
+      if (busy) return
+      if (live) {
+        btnPull.disabled = true
+        btnPull.textContent = '正在拉取飞书…'
+        missBox.innerHTML = `<div class="card-label">漏更提醒</div><div class="empty-state">正在从飞书拉取最新数据…</div>`
+        recBox.innerHTML = `<div class="card-label">发布记录</div><div class="empty-state">正在从飞书拉取最新数据…</div>`
+        const res = await DS.syncFromFeishu()
+        btnPull.textContent = '拉取飞书数据'
+        if (res.ok) toast(res.message)
+        else toast('未能实时拉取飞书（' + res.reason + '），已改为读取最近一次同步快照', true)
+      }
+
+      busy = true
       btnPull.disabled = true
-      missBox.innerHTML = `<div class="card-label">漏更提醒</div><div class="empty-state">读取中…</div>`
-      recBox.innerHTML = `<div class="card-label">本月发布记录</div><div class="empty-state">读取中…</div>`
       try {
         const [pub, sch] = await Promise.all([DS.getPublish(), DS.getSchedule()])
+        const rng = pub.range
         demoSlot.innerHTML = sourceBanner(pub)
-        missing = DS.computeMissing(sch.rows, pub.rows)
+
+        const missing = DS.getMissing(sch.rows, rng)
+        const overdue = missing.filter((m) => m.overdue).length
+        const dueToday = missing.filter((m) => m.dueToday).length
         const s = DS.summarize(pub.rows)
         const recent = pub.rows.slice(0, 12)
 
         missBox.innerHTML = `
-          <div class="card-label">漏更提醒</div>
+          <div class="card-label">漏更提醒 · 应发未发</div>
           <div class="row-between">
             <div class="metric sm ${missing.length ? '' : 'green'}">${missing.length}<span class="metric-unit">个账号应发未发</span></div>
+            <span class="small muted">已逾期 ${overdue} · 今日待发 ${dueToday}</span>
           </div>
           <div class="stack" style="margin-top:16px">
             ${missing.length ? missing.map((m) => `
               <div class="row-between" style="padding:10px 0;border-bottom:1px solid var(--line)">
                 <div>
                   <div class="small">${esc(m.account)}</div>
-                  <div class="small muted">${esc(m.supplier)} · ${esc(m.platform)}${m.plan_date ? ' · 计划 ' + esc(m.plan_date) : ' · 未排期'}</div>
+                  <div class="small muted">${esc(m.supplier)} · ${esc(m.platform)}${m.plan_date ? ' · 计划 ' + esc(m.plan_date) : ''}</div>
                 </div>
-                <span class="tag orange">待催</span>
-              </div>`).join('') : `<div class="small muted">应发账号都已发布</div>`}
+                <span class="tag orange">${m.overdue ? '已逾期' : '今日待发'}</span>
+              </div>`).join('') : `<div class="small muted">没有应发未发的账号</div>`}
           </div>
-          <div class="card-foot">去企业微信提醒供应商，本工作台不代发消息</div>
+          <div class="card-foot">判定口径：飞书"完成情况"未勾选，且计划日期不晚于今天；催更去企业微信</div>
         `
 
-        recBox.innerHTML = `
-          <div class="card-label">本月发布记录</div>
-          <div class="grid grid-3" style="margin-top:6px">
-            <div class="card deep"><div class="card-label">已发布</div><div class="metric sm">${s.count}<span class="metric-unit">条</span></div></div>
-            <div class="card deep"><div class="card-label">播放</div><div class="metric sm">${fmtNum(s.play)}<span class="metric-unit">万</span></div></div>
-            <div class="card deep"><div class="card-label">花费</div><div class="metric sm">${fmtMoney(s.cost)}</div></div>
-          </div>
-          <table class="table" style="margin-top:18px">
-            <thead><tr><th>供应商</th><th>账号</th><th>平台</th><th class="num">播放(万)</th><th class="num">点赞</th></tr></thead>
-            <tbody>
-              ${recent.map((p) => `
-                <tr>
-                  <td>${esc(p.supplier)}</td>
-                  <td>${esc(p.account)}</td>
-                  <td><span class="tag">${esc(p.platform)}</span></td>
-                  <td class="num">${fmtNum(p.play)}</td>
-                  <td class="num">${fmtNum(p.like, 0)}</td>
-                </tr>`).join('')}
-            </tbody>
-          </table>
-          <div class="card-foot">共 ${s.count} 条，展示最近 ${recent.length} 条${s.pending ? `；其中 ${s.pending} 条数据待回收` : ''}</div>
-        `
+        const rangeChip = `<span class="tag purple" style="margin-left:8px">${esc(rng.label)}</span>`
+        if (!pub.rows.length) {
+          recBox.innerHTML = `
+            <div class="card-label">发布记录${rangeChip}</div>
+            <div class="empty-state">这个时间范围内还没有飞书里已完成的发布记录。想看得更长，可在「我的档案 → 数据范围卡」把默认范围改大（例如"近7天"）。</div>
+            <div class="card-foot">${esc(rng.note || '时间范围来自数据范围卡')}</div>
+          `
+        } else {
+          recBox.innerHTML = `
+            <div class="card-label">发布记录${rangeChip}</div>
+            <div class="grid grid-3" style="margin-top:6px">
+              <div class="card deep"><div class="card-label">已发布</div><div class="metric sm">${s.count}<span class="metric-unit">条</span></div></div>
+              <div class="card deep"><div class="card-label">播放</div><div class="metric sm">${fmtNum(s.play)}<span class="metric-unit">万</span></div></div>
+              <div class="card deep"><div class="card-label">花费</div><div class="metric sm">${fmtMoney(s.cost)}</div></div>
+            </div>
+            <table class="table" style="margin-top:18px">
+              <thead><tr><th>供应商</th><th>账号</th><th>平台</th><th class="num">播放(万)</th><th class="num">点赞</th></tr></thead>
+              <tbody>
+                ${recent.map((p) => `
+                  <tr>
+                    <td>${esc(p.supplier)}</td>
+                    <td>${esc(p.account)}</td>
+                    <td><span class="tag">${esc(p.platform)}</span></td>
+                    <td class="num">${fmtNum(p.play)}</td>
+                    <td class="num">${fmtNum(p.like, 0)}</td>
+                  </tr>`).join('')}
+              </tbody>
+            </table>
+            <div class="card-foot">时间范围来自数据范围卡：${esc(rng.label)}。共 ${s.count} 条，展示最近 ${recent.length} 条${s.pending ? `；其中 ${s.pending} 条数据待回收` : ''}</div>
+          `
+        }
 
-        ai.start()
-        const system = `你是药企新媒体投放记录助手。依据背景卡与口径卡，把本月投放数据整理成简洁的记录摘要。
-要求：结论先行、数据准确、不编造。`
-        const sup = DS.bySupplier(pub.rows)
-        const user = `${App.cardContext()}
+        if (analyze) {
+          if (!pub.rows.length) {
+            const pbox = panel.querySelector('#aiBox')
+            panel.style.display = 'block'
+            pbox.classList.remove('streaming')
+            pbox.classList.add('empty')
+            pbox.textContent = `时间范围 ${rng.label} 内还没有已发布的记录，暂无可整理的数据。先看左侧漏更提醒；等这个时间段有发布数据后再整理。`
+            panel.querySelector('#aiStatus').textContent = '暂无可分析数据'
+            panel.querySelector('#btnSave').disabled = true
+          } else {
+            ai.start()
+            const system = `你是药企新媒体投放记录助手。依据背景卡与口径卡，把指定时间范围内的投放数据整理成简洁的记录摘要。
+要求：结论先行、数据准确、不编造；所有"概览/汇总"只针对给定的时间范围。`
+            const sup = DS.bySupplier(pub.rows)
+            const user = `${App.cardContext()}
 
-【本月发布数据】${pub.isDemo ? '（当前为演示数据）' : ''}
+【时间范围】${rng.label}（来自数据范围卡）
+【已发布数据】${pub.isDemo ? '（当前为演示数据）' : ''}
 共 ${s.count} 条（${s.pending} 条数据待回收）｜总播放 ${s.play.toFixed(1)} 万｜总点赞 ${s.like}｜总评论 ${s.comment}｜总花费 ${s.cost} 元｜评赞比 ${(s.ratio * 100).toFixed(2)}%
 按供应商：
 ${sup.map((x) => `${x.supplier}｜${x.count}条｜播放${x.play.toFixed(1)}万｜点赞${x.like}｜费用${x.cost}元`).join('\n')}
 
-【漏更名单】${missing.length ? missing.map((m) => `${m.supplier}｜${m.account}｜${m.platform}${m.plan_date ? '｜计划' + m.plan_date : ''}`).join('\n') : '无'}
+【应发未发名单】${missing.length ? missing.map((m) => `${m.supplier}｜${m.account}｜${m.platform}｜计划${m.plan_date}${m.overdue ? '（已逾期）' : '（今日）'}`).join('\n') : '无'}
 
-请输出：本月投放概览、表现突出的内容、漏更情况与催更建议。`
+请输出：${rng.short}投放概览、表现突出的内容、漏更情况与催更建议。`
 
-        await Cloud.runAI({ system, user, onDelta: ai.delta })
-        ai.done()
+            await Cloud.runAI({ system, user, onDelta: ai.delta })
+            ai.done()
+          }
+        }
       } catch (e) {
         toast('数据读取失败：' + (e.message || e), true)
         missBox.innerHTML = `<div class="card-label">漏更提醒</div>
           <div class="empty-state">数据读取失败，未使用空数据。请重试。</div>`
-        recBox.innerHTML = `<div class="card-label">本月发布记录</div>
+        recBox.innerHTML = `<div class="card-label">发布记录</div>
           <div class="empty-state">数据读取失败，未使用空数据。请重试。</div>`
         ai.fail(Cloud.describeAIError(e))
       } finally {
+        busy = false
         btnPull.disabled = false
       }
     }
 
-    if (params.focus === 'miss') btnPull.click()
+    btnPull.onclick = () => load({ live: true, analyze: true })
+    load({ live: false, analyze: params.focus === 'miss' })
   }
 
   /* ============ 工位3：内容审核 ============ */
@@ -565,7 +617,7 @@ ${text}
     }
 
     async function loadSpend() {
-      const r = await DS.getPublish()
+      const r = await DS.getPublish(DS.monthRange())
       demoSlot.innerHTML = sourceBanner(r)
       hasCost = r.rows.every((p) => p.cost !== null && p.cost !== undefined && p.cost !== '')
       spent = r.rows.reduce((a, p) => a + (Number(p.cost) || 0), 0)
