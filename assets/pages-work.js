@@ -8,7 +8,7 @@
     return DS.liveBanner(r.meta, r.range, { rows: Array.isArray(rows) ? rows : r.rows, missing })
   }
 
-  /* ---------- 切片器（数据分析 / 数据记录共用） ---------- */
+  /* ---------- 切片器（总览 / 数据分析 / 数据记录共用） ---------- */
   const SLICER_PRESETS = [
     { v: 'card', label: '跟随数据范围卡' },
     { v: 'today', label: '今日' },
@@ -27,43 +27,127 @@
     overview: { preset: 'card', start: '', end: '', month: '', supplier: '', platform: '', keyword: '' },
   }
 
-  function fillSelect(sel, values, firstLabel, current) {
-    const list = values || []
-    const keep = current && list.includes(current) ? current : ''
-    sel.innerHTML = `<option value="">${esc(firstLabel)}</option>` +
-      list.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join('')
-    sel.value = keep
-    return keep
+  /* 自定义下拉：菜单绝对定位在触发按钮正下方。
+     原来用浏览器原生 <select>，选项重绘 / 页面重排后原生弹层会错位到视口左上角，这里一并替换掉 */
+  function closeDropdowns(except) {
+    document.querySelectorAll('.sel.open').forEach((w) => {
+      if (w === except) return
+      w.classList.remove('open')
+      const m = w.querySelector('.sel-menu')
+      const b = w.querySelector('.sel-btn')
+      if (m) m.hidden = true
+      if (b) b.setAttribute('aria-expanded', 'false')
+    })
+  }
+  if (!window.__slicerDropdownBound) {
+    window.__slicerDropdownBound = true
+    document.addEventListener('click', () => closeDropdowns())
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDropdowns() })
+  }
+
+  function selectMarkup(field) {
+    return `<div class="sel" data-f="${field}">
+      <button type="button" class="sel-btn" aria-haspopup="listbox" aria-expanded="false"><span class="sel-text"></span><span class="sel-caret" aria-hidden="true"></span></button>
+      <div class="sel-menu" role="listbox" hidden></div>
+    </div>`
+  }
+
+  function makeSelect(wrap) {
+    const btn = wrap.querySelector('.sel-btn')
+    const labelEl = wrap.querySelector('.sel-text')
+    const menu = wrap.querySelector('.sel-menu')
+    let opts = []
+    let value = ''
+    let changeFn = null
+
+    function paint() {
+      const cur = opts.find((o) => o.value === value) || opts[0]
+      labelEl.textContent = cur ? cur.label : ''
+      btn.title = cur ? cur.label : ''
+      menu.innerHTML = opts.map((o) =>
+        `<button type="button" class="sel-opt${o.value === value ? ' active' : ''}" role="option" aria-selected="${o.value === value}" data-v="${esc(o.value)}">${esc(o.label)}</button>`
+      ).join('')
+    }
+    function setOpen(open) {
+      closeDropdowns(open ? wrap : null)
+      wrap.classList.toggle('open', open)
+      menu.hidden = !open
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false')
+      if (open) {
+        const cur = menu.querySelector('.sel-opt.active')
+        if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' })
+      }
+    }
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      setOpen(menu.hidden)
+    })
+    menu.addEventListener('click', (e) => {
+      const opt = e.target.closest('.sel-opt')
+      if (!opt) return
+      e.stopPropagation()
+      const v = opt.dataset.v
+      setOpen(false)
+      if (v !== value) {
+        value = v
+        paint()
+        if (changeFn) changeFn(value)
+      }
+    })
+    wrap.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !menu.hidden) { setOpen(false); btn.focus() }
+    })
+
+    return {
+      setOptions(list, current) {
+        opts = list || []
+        value = opts.some((o) => o.value === current) ? current : (opts[0] ? opts[0].value : '')
+        paint()
+        return value
+      },
+      get value() { return value },
+      set value(v) {
+        const sv = String(v == null ? '' : v)
+        if (opts.some((o) => o.value === sv)) value = sv
+        paint()
+      },
+      set onchange(fn) { changeFn = fn },
+    }
+  }
+
+  function facetOptions(values, firstLabel) {
+    return [{ value: '', label: firstLabel }].concat((values || []).map((v) => ({ value: v, label: v })))
   }
 
   function mountSlicer(container, key, onChange) {
     const st = slicerStates[key]
     const cardRange = DS.rangeInfo()
+    const today = DS.todayStr()
     container.innerHTML = `
       <div class="card slicer">
-        <div class="slicer-field">
+        <div class="slicer-field time">
           <label>时间</label>
-          <select data-f="preset">
-            ${SLICER_PRESETS.map((p) => `<option value="${p.v}" ${st.preset === p.v ? 'selected' : ''}>${p.v === 'card' ? `跟随数据范围卡（${esc(cardRange.short)}）` : p.label}</option>`).join('')}
-          </select>
+          ${selectMarkup('preset')}
         </div>
-        <div class="slicer-field dates" data-dates>
-          <label>起止日期</label>
-          <input type="date" data-f="start" max="${DS.todayStr()}">
-          <span class="muted">~</span>
-          <input type="date" data-f="end" max="${DS.todayStr()}">
+        <div class="slicer-field range" data-range>
+          <label data-range-label>统计区间</label>
+          <div class="range-summary" data-summary></div>
+          <div class="range-box" data-dates style="display:none">
+            <input type="date" data-f="start" max="${today}" aria-label="开始日期">
+            <span class="muted">~</span>
+            <input type="date" data-f="end" max="${today}" aria-label="结束日期">
+          </div>
+          <div class="range-box" data-monthpick style="display:none">
+            <input type="month" data-f="month" max="${today.slice(0, 7)}" aria-label="选择月份">
+          </div>
         </div>
-        <div class="slicer-field" data-monthpick style="display:none">
-          <label>选择月份</label>
-          <input type="month" data-f="month" max="${DS.todayStr().slice(0, 7)}">
-        </div>
-        <div class="slicer-field">
+        <div class="slicer-field supplier">
           <label>供应商</label>
-          <select data-f="supplier"></select>
+          ${selectMarkup('supplier')}
         </div>
-        <div class="slicer-field">
+        <div class="slicer-field platform">
           <label>平台</label>
-          <select data-f="platform"></select>
+          ${selectMarkup('platform')}
         </div>
         <div class="slicer-field grow">
           <label>搜索</label>
@@ -74,42 +158,54 @@
         </div>
       </div>
     `
+    const box = container.querySelector('.slicer')
+    const preset = makeSelect(box.querySelector('[data-f=preset]'))
+    const supplier = makeSelect(box.querySelector('[data-f=supplier]'))
+    const platform = makeSelect(box.querySelector('[data-f=platform]'))
     const el = {
-      preset: container.querySelector('[data-f=preset]'),
-      start: container.querySelector('[data-f=start]'),
-      end: container.querySelector('[data-f=end]'),
-      month: container.querySelector('[data-f=month]'),
-      supplier: container.querySelector('[data-f=supplier]'),
-      platform: container.querySelector('[data-f=platform]'),
-      keyword: container.querySelector('[data-f=keyword]'),
-      reset: container.querySelector('[data-f=reset]'),
-      dates: container.querySelector('[data-dates]'),
-      monthWrap: container.querySelector('[data-monthpick]'),
+      preset, supplier, platform,
+      start: box.querySelector('[data-f=start]'),
+      end: box.querySelector('[data-f=end]'),
+      month: box.querySelector('[data-f=month]'),
+      keyword: box.querySelector('[data-f=keyword]'),
+      reset: box.querySelector('[data-f=reset]'),
+      dates: box.querySelector('[data-dates]'),
+      monthWrap: box.querySelector('[data-monthpick]'),
+      summary: box.querySelector('[data-summary]'),
+      rangeLabel: box.querySelector('[data-range-label]'),
     }
-    if (!st.month) st.month = DS.todayStr().slice(0, 7)
+
+    const presetOpts = SLICER_PRESETS.map((p) => ({
+      value: p.v,
+      label: p.v === 'card' ? `跟随数据范围卡（${cardRange.short}）` : p.label,
+    }))
+    preset.setOptions(presetOpts, st.preset)
+    if (!st.month) st.month = today.slice(0, 7)
+    st.supplier = supplier.setOptions(facetOptions(DS.peekFacets().suppliers, '全部供应商'), st.supplier)
+    st.platform = platform.setOptions(facetOptions(DS.peekFacets().platforms, '全部平台'), st.platform)
 
     function syncDates() {
       const custom = st.preset === 'custom'
       const pickMonth = st.preset === 'monthPick'
-      el.start.disabled = !custom
-      el.end.disabled = !custom
-      el.dates.style.display = pickMonth ? 'none' : ''
-      el.dates.style.opacity = custom ? '1' : '.6'
-      el.monthWrap.style.display = pickMonth ? '' : 'none'
-      el.month.value = st.month || DS.todayStr().slice(0, 7)
+      if (pickMonth && !/^\d{4}-\d{2}$/.test(String(st.month || ''))) st.month = today.slice(0, 7)
       const r = DS.buildRange(st.preset, st.start, st.end, st.month)
+      box.classList.toggle('custom', custom)
+      el.dates.style.display = custom ? '' : 'none'
+      el.monthWrap.style.display = pickMonth ? '' : 'none'
+      el.summary.style.display = custom || pickMonth ? 'none' : ''
+      el.rangeLabel.textContent = custom ? '起止日期' : pickMonth ? '选择月份' : '统计区间'
+      el.summary.textContent = `${r.start} ~ ${r.end}`
+      el.summary.title = r.label
       el.start.value = r.start
       el.end.value = r.end
+      el.month.value = st.month || today.slice(0, 7)
       if (custom) { st.start = r.start; st.end = r.end }
     }
-
-    fillSelect(el.supplier, DS.peekFacets().suppliers, '全部供应商', st.supplier)
-    fillSelect(el.platform, DS.peekFacets().platforms, '全部平台', st.platform)
     syncDates()
 
     DS.getFacets().then((fc) => {
-      const s = fillSelect(el.supplier, fc.suppliers, '全部供应商', st.supplier)
-      const p = fillSelect(el.platform, fc.platforms, '全部平台', st.platform)
+      const s = supplier.setOptions(facetOptions(fc.suppliers, '全部供应商'), st.supplier)
+      const p = platform.setOptions(facetOptions(fc.platforms, '全部平台'), st.platform)
       if (s !== st.supplier || p !== st.platform) {
         st.supplier = s
         st.platform = p
@@ -119,13 +215,15 @@
 
     let kwTimer = null
     const fire = () => onChange()
-    el.preset.onchange = () => {
-      st.preset = el.preset.value
-      if (st.preset === 'custom') {
-        st.start = el.start.value || DS.todayStr()
-        st.end = el.end.value || DS.todayStr()
+    preset.onchange = (v) => {
+      const prev = st.preset
+      st.preset = v
+      if (v === 'custom') {
+        const cur = DS.buildRange(prev, st.start, st.end, st.month)
+        st.start = cur.start
+        st.end = cur.end
       }
-      if (st.preset === 'monthPick') st.month = el.month.value || DS.todayStr().slice(0, 7)
+      if (v === 'monthPick') st.month = el.month.value || st.month || today.slice(0, 7)
       syncDates()
       fire()
     }
@@ -133,7 +231,7 @@
       st.start = el.start.value
       st.end = el.end.value
       st.preset = 'custom'
-      el.preset.value = 'custom'
+      preset.value = 'custom'
       syncDates()
       fire()
     }
@@ -141,19 +239,19 @@
       st.start = el.start.value
       st.end = el.end.value
       st.preset = 'custom'
-      el.preset.value = 'custom'
+      preset.value = 'custom'
       syncDates()
       fire()
     }
     el.month.onchange = () => {
-      st.month = el.month.value || DS.todayStr().slice(0, 7)
+      st.month = el.month.value || today.slice(0, 7)
       st.preset = 'monthPick'
-      el.preset.value = 'monthPick'
+      preset.value = 'monthPick'
       syncDates()
       fire()
     }
-    el.supplier.onchange = () => { st.supplier = el.supplier.value; fire() }
-    el.platform.onchange = () => { st.platform = el.platform.value; fire() }
+    supplier.onchange = (v) => { st.supplier = v; fire() }
+    platform.onchange = (v) => { st.platform = v; fire() }
     el.keyword.oninput = () => {
       st.keyword = el.keyword.value
       clearTimeout(kwTimer)
@@ -161,10 +259,10 @@
     }
     el.reset.onclick = () => {
       Object.assign(st, { preset: 'card', start: '', end: '', month: '', supplier: '', platform: '', keyword: '' })
-      el.preset.value = 'card'
+      preset.value = 'card'
+      supplier.value = ''
+      platform.value = ''
       el.keyword.value = ''
-      el.supplier.value = ''
-      el.platform.value = ''
       syncDates()
       fire()
     }
