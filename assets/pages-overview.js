@@ -264,25 +264,29 @@
     const map = {}
     rows.forEach((r) => {
       const label = r[dimKey] || '未标注'
-      const m = (map[label] = map[label] || { label, value: 0 })
+      const m = (map[label] = map[label] || { label, value: 0, count: 0 })
+      m.count += 1
       if (metric === 'play') m.value += Number(r.play) || 0
       else if (metric === 'cost') m.value += Number(r.cost) || 0
       else if (metric === 'engagement') m.value += (Number(r.like) || 0) + (Number(r.collect) || 0) + (Number(r.comment) || 0)
       else m.value += 1
     })
-    let items = Object.values(map).sort((a, b) => b.value - a.value)
+    let items = Object.values(map).sort((a, b) => (b.value - a.value) || (b.count - a.count))
+    // 平台是有限枚举（抖音/视频号/小红书/快手等），全部列出，不合并成「其他」；
+    // 供应商数量多，超过 6 类时尾部合并为「其他」
     const TOP = 5
-    if (items.length > TOP + 1) {
+    if (dimKey !== 'platform' && items.length > TOP + 1) {
       const head = items.slice(0, TOP)
       const rest = items.slice(TOP)
       const restVal = rest.reduce((a, x) => a + x.value, 0)
-      head.push({ label: `其他（${rest.length} 个）`, value: restVal })
+      head.push({ label: `其他（${rest.length} 个）`, value: restVal, count: rest.reduce((a, x) => a + x.count, 0) })
       items = head
     }
     const fmt = metric === 'count' ? 'int' : metric === 'play' ? 'wan' : metric === 'cost' ? 'money' : 'count'
     const total = items.reduce((a, x) => a + x.value, 0)
     items.forEach((it) => { it.display = CH.valText(it.value, fmt) })
-    const metricLabel = { count: '发布条数', play: '播放量', cost: '总费用', engagement: '互动量' }[metric]
+    const metricLabel = { count: '发布条数', play: '播放量', cost: '费用', engagement: '互动量' }[metric]
+    const centerLabel = { count: '总发布条数', play: '总播放量', cost: '总费用', engagement: '总互动量' }[metric]
     const dimLabel = dimKey === 'platform' ? '平台' : '供应商'
 
     setSeg(ui.donutDim, [['platform', '按平台'], ['supplier', '按供应商']], dimKey, (v) => { pref.donutDim = v; renderDonut() })
@@ -293,7 +297,7 @@
       items,
       fmt,
       centerValue: CH.valText(total, fmt),
-      centerLabel: `总${metricLabel}`,
+      centerLabel,
     })
   }
 
@@ -338,9 +342,12 @@
     setSeg(ui.rankDim, [['supplier', '供应商'], ['platform', '平台'], ['account', '账号']], dim, (v) => { pref.rankDim = v; renderRank() })
     setSeg(ui.rankMetric, [['cpm', '按 CPM'], ['cpe', '按 CPE']], metric, (v) => { pref.rankMetric = v; renderRank() })
     ui.rankTitle.textContent = `${dimLabel} · ${metric.toUpperCase()} 从低到高`
+    const formula = metric === 'cpm'
+      ? 'CPM = 总费用 ÷ 总播放量 × 1000（按发布日期归集到所选时间范围）'
+      : 'CPE = 总费用 ÷ 总互动量（点赞 + 收藏 + 评论，按发布日期归集）'
     ui.rankFoot.textContent = metric === 'cpm'
-      ? `仅统计费用 > 0 且播放 ≥ 1 万的${dimLabel}，共 ${qualified.length} 个达标；条越短越省（按 CPM 从低到高取前 ${top.length}）`
-      : `仅统计费用 > 0 且互动 ≥ 100 的${dimLabel}，共 ${qualified.length} 个达标；条越短越省（按 CPE 从低到高取前 ${top.length}）`
+      ? `${formula} · 仅统计费用 > 0 且播放 ≥ 1 万的${dimLabel}，共 ${qualified.length} 个达标；条越短越省（取前 ${top.length}）`
+      : `${formula} · 仅统计费用 > 0 且互动 ≥ 100 的${dimLabel}，共 ${qualified.length} 个达标；条越短越省（取前 ${top.length}）`
 
     if (!top.length) {
       ui.rankBox.innerHTML = `<div class="empty-state">当前筛选下暂无可计算 ${metric.toUpperCase()} 的${dimLabel}（需费用 > 0 且${metric === 'cpm' ? '播放 ≥ 1 万' : '互动 ≥ 100'}）</div>`
@@ -425,7 +432,7 @@
             <div class="seg" id="donutMetric"></div>
           </div>
           <div id="donutBox" class="ov-chart-body"></div>
-          <div class="card-foot">按当前筛选范围内已发布内容归集；超过 6 类时尾部合并为「其他」</div>
+          <div class="card-foot">按当前筛选范围内已发布内容归集；平台维度列出全部平台（费用 / 播放为 0 的为待回收项），供应商维度超过 6 类时尾部合并为「其他」</div>
         </div>
         <div class="card" id="rankCard">
           <div class="card-label">投放效率排行 · <span id="rankTitle"></span></div>

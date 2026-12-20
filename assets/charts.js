@@ -34,7 +34,9 @@
   function axisText(v, fmt) {
     const n = Number(v) || 0
     if (n === 0) return '0'
-    if (fmt === 'money' || fmt === 'count') return n >= 10000 ? num(n / 10000, 1) + '万' : num(n, n < 100 && !Number.isInteger(n) ? 1 : 0)
+    // 条数 / 次数不显示小数（轴刻度由整型步长生成，这里再做一层兜底）
+    if (fmt === 'int' || fmt === 'count') return n >= 10000 ? num(n / 10000, 1) + '万' : num(n, 0)
+    if (fmt === 'money') return n >= 10000 ? num(n / 10000, 1) + '万' : num(n, n < 100 && !Number.isInteger(n) ? 1 : 0)
     if (fmt === 'wan') return num(n, n >= 100 ? 0 : 1)
     return num(n, n < 100 && !Number.isInteger(n) ? 1 : 0)
   }
@@ -46,6 +48,13 @@
     const f = v / base
     const step = f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10
     return step * base
+  }
+
+  /* 条数/次数类指标的轴上限：向上取到 4 的整数倍，保证 4 等分后的刻度全是整数 */
+  function niceIntMax(v) {
+    const raw = Number(v) || 0
+    if (raw <= 0) return 4
+    return Math.max(1, Math.ceil(raw / 4)) * 4
   }
 
   /* 组合图：柱（主指标）+ 折线（对照指标），支持左右双轴；
@@ -71,10 +80,13 @@
     const leftS = series.filter((s) => s.axis !== 'right')
     const rightS = series.filter((s) => s.axis === 'right')
     const maxOf = (list) => Math.max(0, ...list.flatMap((s) => s.values.map((v) => Number(v) || 0)))
-    const leftMax = niceMax(maxOf(leftS))
-    const rightMax = hasRight ? niceMax(maxOf(rightS)) : leftMax
+    const isCountFmt = (fmt) => fmt === 'int' || fmt === 'count'
     const leftFmt = (leftS[0] || series[0]).fmt || 'int'
     const rightFmt = hasRight ? (rightS[0].fmt || 'int') : leftFmt
+    const leftMax = isCountFmt(leftFmt) ? niceIntMax(maxOf(leftS)) : niceMax(maxOf(leftS))
+    const rightMax = hasRight
+      ? (isCountFmt(rightFmt) ? niceIntMax(maxOf(rightS)) : niceMax(maxOf(rightS)))
+      : leftMax
 
     let grid = ''
     for (let i = 0; i <= 4; i++) {
@@ -139,10 +151,11 @@
     return `${legend}<div class="chart-wrap"><svg viewBox="0 0 ${W} ${H}" class="chart-svg" role="img" aria-label="${esc(cfg.title || '趋势图')}">${grid}${bars}${lines}${dots}${xLabels}</svg></div>`
   }
 
-  /* 环形图：items [{label, value, display, color?}]；centerValue/centerLabel 圆心文案 */
+  /* 环形图：items [{label, value, display, color?}]；centerValue/centerLabel 圆心文案
+     value 为 0 的项保留在右侧图例里（例如该平台本月只有待回收记录、费用暂为 0），只是不画弧段 */
   function donut(cfg) {
-    const rawItems = (cfg.items || []).filter((x) => Number(x.value) > 0)
-    const total = rawItems.reduce((a, x) => a + Number(x.value), 0)
+    const rawItems = (cfg.items || []).filter((x) => Number(x.value) >= 0)
+    const total = rawItems.reduce((a, x) => a + (Number(x.value) || 0), 0)
     if (!total) return `<div class="empty-state">当前筛选下暂无数据</div>`
 
     const items = rawItems.map((x, i) => ({ ...x, color: x.color || PALETTE[i % PALETTE.length] }))
@@ -155,11 +168,13 @@
     let off = 0
     let segs = ''
     items.forEach((it) => {
-      const frac = Number(it.value) / total
+      const val = Number(it.value) || 0
+      if (val <= 0) return
+      const frac = val / total
       const len = frac * C
-      const gap = items.length > 1 ? Math.min(3, len * 0.2) : 0
+      const gap = items.filter((x) => Number(x.value) > 0).length > 1 ? Math.min(3, len * 0.2) : 0
       const dash = Math.max(0.5, len - gap)
-      segs += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${it.color}" stroke-width="${sw}" stroke-dasharray="${dash.toFixed(2)} ${(C - dash).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})"><title>${esc(it.label)}：${esc(it.display || valText(it.value, cfg.fmt || 'int'))}（${(frac * 100).toFixed(1)}%）</title></circle>`
+      segs += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${it.color}" stroke-width="${sw}" stroke-dasharray="${dash.toFixed(2)} ${(C - dash).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})"><title>${esc(it.label)}：${esc(it.display || valText(val, cfg.fmt || 'int'))}（${(frac * 100).toFixed(1)}%）</title></circle>`
       off += len
     })
 
@@ -171,11 +186,12 @@
 
     const legend = `<div class="donut-legend">${items
       .map((it) => {
-        const pct = ((Number(it.value) / total) * 100).toFixed(1)
+        const val = Number(it.value) || 0
+        const pct = ((val / total) * 100).toFixed(1)
         return `<div class="donut-legend-row">
           <span class="donut-dot" style="background:${it.color}"></span>
           <span class="donut-name" title="${esc(it.label)}">${esc(it.label)}</span>
-          <span class="donut-val">${esc(it.display || valText(it.value, cfg.fmt || 'int'))}</span>
+          <span class="donut-val">${esc(it.display || valText(val, cfg.fmt || 'int'))}</span>
           <span class="donut-pct">${pct}%</span>
         </div>`
       })
