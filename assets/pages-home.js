@@ -3,9 +3,9 @@
 const { toast, esc } = App
 
 const HOME_CARDS = [
-  { id: 'analysis', icon: '◈', tone: 'green', name: '数据分析', desc: '竞品分析 · 投放分析' },
-  { id: 'record', icon: '▤', tone: 'purple', name: '数据记录', desc: '每日发布 · 数据汇总' },
-  { id: 'record', icon: '◔', tone: 'orange', name: '漏更提醒', desc: '谁该发却没发', params: { focus: 'miss' } },
+  { id: 'data', icon: '◈', tone: 'green', name: '数据中心', desc: '明细核对 · 投放分析 · 竞品分析' },
+  { id: 'data', icon: '◔', tone: 'orange', name: '漏更提醒', desc: '谁该发却没发', params: { tab: 'check' } },
+  { id: 'overview', icon: '▦', tone: 'green', name: '内容营销总览', desc: 'KPI · 趋势 · 占比 · 排行' },
   { id: 'review', icon: '✓', tone: 'green', name: '内容审核', desc: '脚本 · 文案 · 视频' },
   { id: 'budget', icon: '¥', tone: 'orange', name: '费用台账', desc: '申请 · 花费 · 剩余' },
   { id: 'score', icon: '★', tone: 'purple', name: '供应商评分', desc: '从存档自动汇总' },

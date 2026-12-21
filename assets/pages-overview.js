@@ -1,5 +1,5 @@
 /* 内容营销总览：8 项 KPI + 趋势图 + 结构占比 + CPM/CPE 效率排行
- * 数据来自飞书快照（已发布 + 待发排期）；切片器与数据分析/数据记录共用同一套状态，
+ * 数据来自飞书快照（已发布 + 待发排期）；切片器与数据中心复用同一套组件，
  * 切换时间 / 供应商 / 平台 / 关键词后全部图表即时重算。 */
 (function () {
   const { esc, fmtNum, fmtMoney } = App
@@ -381,7 +381,7 @@
   function renderEmpty(pub, rng) {
     const msg = pub && pub.rows && pub.rows.length
       ? '当前筛选条件下没有记录，试试放宽供应商 / 平台 / 关键词，或切换时间范围。'
-      : `所选时间范围（${rng.label}）内还没有已发布或待发排期记录，试试切换时间范围，或去「数据记录」拉取飞书数据。`
+      : `所选时间范围（${rng.label}）内还没有已发布或待发排期记录，试试切换时间范围，或去「数据中心」拉取飞书数据。`
     ui.kpiBox.innerHTML = `<div class="card deep" style="grid-column:1/-1"><div class="empty-state">${esc(msg)}</div></div>`
     ui.trendChart.innerHTML = `<div class="empty-state">暂无可绘制的趋势数据</div>`
     ui.donutBox.innerHTML = `<div class="empty-state">暂无结构数据</div>`
@@ -407,8 +407,8 @@
           <p class="page-desc">飞书已发布与待发排期一屏看全：KPI、趋势、结构占比与 CPM / CPE 效率排行。切片器切换时间、供应商、平台后全部图表即时重算。</p>
         </div>
         <div class="inline head-actions">
-          <a class="btn btn-ghost btn-sm" href="#/record" style="text-decoration:none">数据记录</a>
-          <a class="btn btn-ghost btn-sm" href="#/analysis" style="text-decoration:none">数据分析</a>
+          <a class="btn btn-ghost btn-sm" href="#/data" style="text-decoration:none">数据中心</a>
+          <a class="btn btn-ghost btn-sm" href="#/data?tab=analysis" style="text-decoration:none">投放分析</a>
         </div>
       </div>
       <div id="slicerSlot"></div>

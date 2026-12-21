@@ -11,8 +11,7 @@ const NAV = [
   {
     group: '干活',
     items: [
-      { id: 'analysis', name: '数据分析' },
-      { id: 'record', name: '数据记录' },
+      { id: 'data', name: '数据中心' },
       { id: 'review', name: '内容审核' },
       { id: 'budget', name: '费用台账' },
     ],

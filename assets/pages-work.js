@@ -8,7 +8,7 @@
     return DS.liveBanner(r.meta, r.range, { rows: Array.isArray(rows) ? rows : r.rows, missing })
   }
 
-  /* ---------- 切片器（总览 / 数据分析 / 数据记录共用） ---------- */
+  /* ---------- 切片器（总览 / 数据中心共用） ---------- */
   const SLICER_PRESETS = [
     { v: 'card', label: '跟随数据范围卡' },
     { v: 'today', label: '今日' },
@@ -22,8 +22,8 @@
     { v: 'custom', label: '自定义日期' },
   ]
   const slicerStates = {
-    analysis: { preset: 'card', start: '', end: '', month: '', supplier: '', platform: '', keyword: '' },
-    record: { preset: 'card', start: '', end: '', month: '', supplier: '', platform: '', keyword: '' },
+    /* 数据中心：明细核对与投放分析共用同一份筛选条件 */
+    data: { preset: 'card', start: '', end: '', month: '', supplier: '', platform: '', keyword: '' },
     overview: { preset: 'card', start: '', end: '', month: '', supplier: '', platform: '', keyword: '' },
   }
 
@@ -268,34 +268,45 @@
     }
   }
 
-  /* 通用：AI 结果区 + 存档动作 */
+  /* 通用：AI 结果区 + 存档动作。
+     同一页可能同时存在多个 AI 面板（数据中心：投放分析 / 竞品分析各一个），
+     统一用 data-ai-* 定位，不再用全局 id，避免 id 冲突。 */
   function aiPanel(title) {
     return `
-      <div class="card section-gap" id="aiPanel" style="display:none">
+      <div class="card section-gap" data-ai-panel style="display:none">
         <div class="row-between">
           <div class="card-label" style="margin:0">${title}</div>
           <div class="inline">
-            <span class="small muted" id="aiStatus"></span>
-            <button class="btn btn-primary btn-sm" id="btnSave" disabled>存入文件柜</button>
+            <span class="small muted" data-ai-status></span>
+            <button class="btn btn-primary btn-sm" data-ai-save disabled>存入文件柜</button>
           </div>
         </div>
-        <div class="ai-box" id="aiBox" style="margin-top:14px"></div>
-        <div class="field" style="margin-top:14px;display:none" id="topicRow">
+        <div class="ai-box" data-ai-box style="margin-top:14px"></div>
+        <div class="field" data-ai-topic-row style="margin-top:14px;display:none">
           <label class="field-label">存档主题</label>
-          <input type="text" id="topicInput" maxlength="60" placeholder="给这条结果起个名字">
+          <input type="text" data-ai-topic maxlength="60" placeholder="给这条结果起个名字">
         </div>
       </div>`
   }
 
   function bindAI(panel, { type, supplier, defaultTopic, onSaved }) {
-    const box = panel.querySelector('#aiBox')
-    const status = panel.querySelector('#aiStatus')
-    const btnSave = panel.querySelector('#btnSave')
-    const topicRow = panel.querySelector('#topicRow')
-    const topicInput = panel.querySelector('#topicInput')
+    const box = panel.querySelector('[data-ai-box]')
+    const status = panel.querySelector('[data-ai-status]')
+    const btnSave = panel.querySelector('[data-ai-save]')
+    const topicRow = panel.querySelector('[data-ai-topic-row]')
+    const topicInput = panel.querySelector('[data-ai-topic]')
     let content = ''
 
     return {
+      reset() {
+        panel.style.display = 'none'
+        box.textContent = ''
+        box.classList.remove('streaming', 'empty')
+        status.textContent = ''
+        btnSave.disabled = true
+        topicRow.style.display = 'none'
+        content = ''
+      },
       start() {
         panel.style.display = 'block'
         box.textContent = ''
@@ -347,101 +358,261 @@
     }
   }
 
-  /* ============ 工位1：数据分析 ============ */
-  App.PAGES.analysis = function (main, params) {
-    const kind = params.kind || '投放'
+  /* ============ 数据中心：明细核对 / 投放分析 / 竞品分析 ============ */
+  App.PAGES.data = function (main, params) {
+    const initialTab = params.tab === 'analysis' || params.tab === 'comp' ? params.tab : 'check'
     main.innerHTML = `
       <div class="page-head">
         <div>
-          <h1 class="page-title">数据分析</h1>
-          <p class="page-desc">三张卡自动带入，不用再交代背景。用切片器随时看不同时间、供应商、平台的数据，不必改档案里的数据范围卡。</p>
+          <h1 class="page-title">数据中心</h1>
+          <p class="page-desc">核对发布与漏更、做投放分析、看竞品；明细核对与投放分析共用同一套筛选，选一次两边生效。</p>
         </div>
-        <div class="inline">
-          <button class="btn btn-sm ${kind === '投放' ? 'btn-primary' : 'btn-ghost'}" data-kind="投放">投放分析</button>
-          <button class="btn btn-sm ${kind === '竞品' ? 'btn-primary' : 'btn-ghost'}" data-kind="竞品">竞品分析</button>
+        <div class="inline head-actions">
+          <button class="btn btn-ghost" id="btnIncr" title="只写入今天新增或有过更新的记录（历史记录被修改也计入），适合日常快速同步">增量同步</button>
+          <button class="btn btn-primary" id="btnPull">拉取飞书数据</button>
         </div>
       </div>
-      ${kind === '投放' ? '<div id="slicerSlot"></div>' : ''}
+      <div class="data-tabs" role="tablist" aria-label="数据中心视图">
+        <button class="data-tab" role="tab" data-tab="check">明细核对</button>
+        <button class="data-tab" role="tab" data-tab="analysis">投放分析</button>
+        <button class="data-tab" role="tab" data-tab="comp">竞品分析</button>
+        <span class="data-tabs-note" id="tabsNote">明细核对与投放分析共用上方筛选</span>
+      </div>
+      <div id="slicerSlot"></div>
+      <div class="comp-note" id="compNote" style="display:none">竞品分析使用数据范围卡里手工维护的竞品名单，<b>不受上方筛选条件影响</b>，因此这里不显示切片器。</div>
       <div id="demoSlot"></div>
-      <div class="card" id="dataBox"></div>
-      <div class="card section-gap">
-        <div class="row-between">
-          <div>
-            <div class="card-label" style="margin:0">本次分析范围</div>
-            <div class="small muted">三张卡 + 上方切片条件自动带入，无需重填</div>
+      <section id="panelCheck">
+        <div class="grid split-4-6">
+          <div class="card dark" id="missBox"></div>
+          <div class="card" id="recBox"></div>
+        </div>
+      </section>
+      <section id="panelAnalysis" style="display:none">
+        <div class="card">
+          <div class="row-between" style="align-items:flex-start;gap:16px;flex-wrap:wrap">
+            <div style="min-width:0;flex:1">
+              <div class="card-label" style="margin:0">本次分析范围</div>
+              <div class="scope-line" id="anaScope">读取数据中…</div>
+              <div class="small muted" style="margin-top:4px">三张卡自动带入，不重复交代背景；在上方改筛选，这里同步更新</div>
+            </div>
+            <button class="btn btn-primary" id="btnRun">开始分析</button>
           </div>
-          <button class="btn btn-primary" id="btnRun">开始分析</button>
+          <div class="field" style="margin-top:16px;margin-bottom:0">
+            <label class="field-label">补充要求（可选）</label>
+            <input type="text" id="extra" maxlength="200" placeholder="例如：重点看性价比最高的供应商">
+          </div>
         </div>
-        <div class="field" style="margin-top:16px;margin-bottom:0">
-          <label class="field-label">补充要求（可选）</label>
-          <input type="text" id="extra" maxlength="200" placeholder="例如：重点看性价比最高的供应商">
+        ${aiPanel('分析结果')}
+      </section>
+      <section id="panelComp" style="display:none">
+        <div class="card">
+          <div class="row-between" style="align-items:flex-start;gap:16px;flex-wrap:wrap">
+            <div style="min-width:0;flex:1">
+              <div class="card-label" style="margin:0">本次分析范围</div>
+              <div class="scope-line" id="compScope">读取竞品数据中…</div>
+              <div class="small muted" style="margin-top:4px">背景卡 + 分析口径卡 + 竞品名单自动带入，与发布数据分开</div>
+            </div>
+            <button class="btn btn-primary" id="btnCompRun">开始分析</button>
+          </div>
+          <div class="field" style="margin-top:16px;margin-bottom:0">
+            <label class="field-label">补充要求（可选）</label>
+            <input type="text" id="compExtra" maxlength="200" placeholder="例如：对比西格列他钠和主要竞品的内容打法差异">
+          </div>
         </div>
-      </div>
-      ${aiPanel('分析结果')}
+        ${aiPanel('分析结果')}
+      </section>
     `
 
-    main.querySelectorAll('[data-kind]').forEach((b) => {
-      b.onclick = () => App.go('analysis', { kind: b.dataset.kind })
-    })
-
+    const st = slicerStates.data
     const demoSlot = main.querySelector('#demoSlot')
-    const dataBox = main.querySelector('#dataBox')
+    const compNote = main.querySelector('#compNote')
+    const missBox = main.querySelector('#missBox')
+    const recBox = main.querySelector('#recBox')
+    const btnPull = main.querySelector('#btnPull')
+    const btnIncr = main.querySelector('#btnIncr')
     const btnRun = main.querySelector('#btnRun')
-    const extra = main.querySelector('#extra')
-    const panel = main.querySelector('#aiPanel')
-    let current = { rows: [], rng: null, flt: '', isDemo: false }
-    let loadSeq = 0
+    const btnCompRun = main.querySelector('#btnCompRun')
 
-    const ai = bindAI(panel, {
+    const panelAna = main.querySelector('#panelAnalysis [data-ai-panel]')
+    const panelComp = main.querySelector('#panelComp [data-ai-panel]')
+    const anaAI = bindAI(panelAna, {
       type: 'analysis',
-      defaultTopic: () => `${kind}分析`,
+      defaultTopic: () => '投放分析',
       supplier: () => '',
     })
-    panel.querySelector('#btnSave').onclick = ai.save
+    panelAna.querySelector('[data-ai-save]').onclick = anaAI.save
+    const compAI = bindAI(panelComp, {
+      type: 'analysis',
+      defaultTopic: () => '竞品分析',
+      supplier: () => '',
+    })
+    panelComp.querySelector('[data-ai-save]').onclick = compAI.save
 
-    async function loadData() {
-      const seq = ++loadSeq
-      dataBox.innerHTML = `<div class="empty-state">读取数据中…</div>`
-      panel.style.display = 'none'
-      panel.querySelector('#aiBox').textContent = ''
-      panel.querySelector('#aiStatus').textContent = ''
-      panel.querySelector('#btnSave').disabled = true
-      if (kind === '投放') {
-        const st = slicerStates.analysis
-        const rng = DS.buildRange(st.preset, st.start, st.end, st.month)
-        const r = await DS.getPublish(rng)
-        if (seq !== loadSeq) return
-        const rows = DS.filterRows(r.rows, st)
-        const flt = DS.filterLabel(st, r.range)
-        current = { rows, rng: r.range, flt, isDemo: r.isDemo }
-        demoSlot.innerHTML = sourceBanner(r, rows)
-        const s = DS.summarize(rows)
-        if (!rows.length) {
-          const msg = r.rows.length
-            ? '当前筛选条件下没有记录，试试放宽供应商 / 平台 / 关键词，或把时间调到「近30天 / 本月」。'
-            : '这个时间范围内还没有已发布的投放记录。可在上方切片器切换时间，或去「我的档案 → 数据范围卡」改默认范围。'
-          dataBox.innerHTML = `
-            <div class="card-label">本次数据概览 · <span class="tag purple">${esc(flt)}</span></div>
-            <div class="empty-state">${msg}</div>
-            <div class="card-foot">时间范围：${esc(r.range.label)}</div>
-          `
-          btnRun.disabled = true
-          return
-        }
-        btnRun.disabled = false
-        const topRows = [...rows].sort((a, b) => b.play - a.play).slice(0, 12)
-        dataBox.innerHTML = `
-          <div class="card-label">本次数据概览 · <span class="tag purple">${esc(flt)}</span></div>
-          <div class="grid grid-4" style="margin-top:6px">
-            <div class="card deep"><div class="card-label">发布条数</div><div class="metric sm">${s.count}<span class="metric-unit">条</span></div></div>
-            <div class="card deep"><div class="card-label">总播放</div><div class="metric sm">${fmtNum(s.play)}<span class="metric-unit">万</span></div></div>
-            <div class="card deep"><div class="card-label">评赞比</div><div class="metric sm green">${(s.ratio * 100).toFixed(2)}<span class="metric-unit">%</span></div></div>
-            <div class="card deep"><div class="card-label">总花费</div><div class="metric sm">${fmtMoney(s.cost)}</div></div>
+    let currentTab = initialTab
+    let data = null
+    let comp = null
+    let compPromise = null
+    let loadSeq = 0
+    let recSort = 'recent'
+    let anaRun = 0
+    let compRun = 0
+
+    missBox.innerHTML = `<div class="card-label">漏更提醒</div><div class="empty-state">读取中…</div>`
+    recBox.innerHTML = `<div class="card-label">发布记录</div><div class="empty-state">读取中…</div>`
+
+    function renderBanner() {
+      if (currentTab === 'comp') {
+        demoSlot.innerHTML = comp ? DS.demoBanner(comp.error) : ''
+        return
+      }
+      if (!data) return
+      demoSlot.innerHTML = sourceBanner(data.pub, data.rows, data.missing)
+    }
+
+    function paintTabs() {
+      main.querySelectorAll('.data-tab').forEach((b) => {
+        const on = b.dataset.tab === currentTab
+        b.classList.toggle('active', on)
+        b.setAttribute('aria-selected', on ? 'true' : 'false')
+      })
+      main.querySelector('#panelCheck').style.display = currentTab === 'check' ? '' : 'none'
+      main.querySelector('#panelAnalysis').style.display = currentTab === 'analysis' ? '' : 'none'
+      main.querySelector('#panelComp').style.display = currentTab === 'comp' ? '' : 'none'
+      main.querySelector('#slicerSlot').style.display = currentTab === 'comp' ? 'none' : ''
+      compNote.style.display = currentTab === 'comp' ? '' : 'none'
+      main.querySelector('#tabsNote').textContent = currentTab === 'comp'
+        ? '竞品名单手工维护，与发布数据分开'
+        : '明细核对与投放分析共用上方筛选'
+      renderBanner()
+    }
+
+    function resetAnalysisAI() {
+      anaRun++
+      anaAI.reset()
+    }
+
+    function ensureComp() {
+      if (comp) return Promise.resolve(comp)
+      if (!compPromise) {
+        compPromise = DS.getCompetitors().then((r) => {
+          comp = { rows: r.rows || [], isDemo: !!r.isDemo, error: r.error || '' }
+          return comp
+        }).catch((e) => {
+          compPromise = null
+          throw e
+        })
+      }
+      return compPromise
+    }
+
+    function renderCompView(c) {
+      comp = c
+      renderBanner()
+      const rows = c.rows || []
+      const scope = main.querySelector('#compScope')
+      if (!rows.length) {
+        scope.innerHTML = `<span class="muted">竞品名单为空，可先在「我的档案 → 数据范围卡」里维护竞品名单</span>`
+        btnCompRun.disabled = true
+        return
+      }
+      const plats = Array.from(new Set(rows.map((r) => r.platform).filter(Boolean))).join(' / ')
+      scope.innerHTML = `<b>${rows.length}</b> 个竞品品牌${plats ? ' · ' + esc(plats) : ''} · 手工导入数据${c.isDemo ? '（当前为演示数据）' : ''}`
+      btnCompRun.disabled = false
+    }
+
+    async function loadComp() {
+      try {
+        const c = await ensureComp()
+        if (currentTab !== 'comp') return
+        renderCompView(c)
+      } catch (e) {
+        if (currentTab !== 'comp') return
+        const msg = '竞品数据读取失败：' + (e.message || e) + '。请切换标签后重试。'
+        main.querySelector('#compScope').innerHTML = `<span class="muted">${esc(msg)}</span>`
+        demoSlot.innerHTML = ''
+        btnCompRun.disabled = true
+        toast(msg, true)
+      }
+    }
+
+    function renderAnalysisScope() {
+      if (!data) return
+      const s = DS.summarize(data.rows)
+      const parts = [data.rng.short || data.rng.label, st.supplier || '全部供应商', st.platform || '全部平台']
+      const kw = String(st.keyword || '').trim()
+      if (kw) parts.push(`关键词「${kw}」`)
+      const scope = main.querySelector('#anaScope')
+      if (!data.rows.length) {
+        scope.innerHTML = `<span class="muted">${esc(parts.join(' · '))} · 当前筛选下没有已发布记录，可放宽筛选或调整时间范围</span>`
+        btnRun.disabled = true
+        return
+      }
+      scope.innerHTML = `${esc(parts.join(' · '))} <span class="scope-dot">·</span> <b>${s.count}</b> 条 · 播放 <b>${fmtNum(s.play)}</b> 万 · 花费 <b>${fmtMoney(s.cost)}</b>`
+      btnRun.disabled = false
+    }
+
+    function renderCheck() {
+      if (!data) return
+      const { rows, rng, flt, missing, missingAll, pub } = data
+      const overdue = missing.filter((m) => m.overdue).length
+      const dueToday = missing.filter((m) => m.dueToday).length
+      const s = DS.summarize(rows)
+      const sorted = recSort === 'play'
+        ? [...rows].sort((a, b) => (Number(b.play) || 0) - (Number(a.play) || 0))
+        : rows
+      const list = sorted.slice(0, 12)
+
+      missBox.innerHTML = `
+        <div class="card-label">漏更提醒 · 应发未发</div>
+        <div class="row-between">
+          <div class="metric sm ${missing.length ? '' : 'green'}">${missing.length}<span class="metric-unit">个账号应发未发</span></div>
+          <span class="small muted">已逾期 ${overdue} · 今日待发 ${dueToday}</span>
+        </div>
+        <div class="stack" style="margin-top:16px">
+          ${missing.length ? missing.map((m) => `
+            <div class="row-between" style="padding:10px 0;border-bottom:1px solid var(--line)">
+              <div>
+                <div class="small">${esc(m.account)}</div>
+                <div class="small muted">${esc(m.supplier)} · ${esc(m.platform)}${m.plan_date ? ' · 计划 ' + esc(m.plan_date) : ''}</div>
+              </div>
+              <span class="tag orange">${m.overdue ? '已逾期' : '今日待发'}</span>
+            </div>`).join('') : `<div class="small muted">${missingAll.length ? '当前筛选条件下没有应发未发账号' : '当前时间范围内没有应发未发账号'}</div>`}
+        </div>
+        <div class="card-foot">判定口径：飞书"完成情况"未勾选，计划日期落在 ${esc(rng.label)} 且不晚于今天${missing.length !== missingAll.length ? `（当前筛选 ${missing.length} / 全部 ${missingAll.length} 个）` : ''}；催更去企业微信</div>
+      `
+
+      const rangeChip = `<span class="tag purple" style="margin-left:8px">${esc(rng.label)}</span>`
+      if (!rows.length) {
+        const msg = pub.rows.length
+          ? '当前筛选条件下没有发布记录，试试放宽供应商 / 平台 / 关键词，或把时间调到「近30天 / 本月」。'
+          : '这个时间范围内还没有飞书已完成的发布记录，可在上方切片器切换时间。'
+        recBox.innerHTML = `
+          <div class="card-label">发布记录${rangeChip}</div>
+          <div class="empty-state">${msg}</div>
+          <div class="card-foot">筛选条件：${esc(flt)}</div>
+        `
+        return
+      }
+
+      recBox.innerHTML = `
+        <div class="rec-head">
+          <div class="card-label">发布记录${rangeChip}</div>
+          <div class="seg" role="group" aria-label="明细排序">
+            <button class="seg-btn ${recSort === 'recent' ? 'active' : ''}" data-sort="recent" type="button">最近发布</button>
+            <button class="seg-btn ${recSort === 'play' ? 'active' : ''}" data-sort="play" type="button">播放 Top</button>
           </div>
-          <table class="table" style="margin-top:20px">
+        </div>
+        <div class="kpi-strip">
+          <div class="card deep"><div class="card-label">已发布</div><div class="metric sm">${s.count}<span class="metric-unit">条</span></div></div>
+          <div class="card deep"><div class="card-label">播放</div><div class="metric sm">${fmtNum(s.play)}<span class="metric-unit">万</span></div></div>
+          <div class="card deep"><div class="card-label">评赞比</div><div class="metric sm green">${(s.ratio * 100).toFixed(2)}<span class="metric-unit">%</span></div></div>
+          <div class="card deep"><div class="card-label">花费</div><div class="metric sm">${fmtMoney(s.cost)}</div></div>
+        </div>
+        <div class="table-scroll">
+          <table class="table rec-table">
             <thead><tr><th>供应商</th><th>账号</th><th>平台</th><th class="num">播放(万)</th><th class="num">点赞</th><th class="num">费用</th></tr></thead>
             <tbody>
-              ${topRows.map((p) => `
+              ${list.map((p) => `
                 <tr>
                   <td>${esc(p.supplier)}</td>
                   <td>${esc(p.account)}</td>
@@ -452,138 +623,34 @@
                 </tr>`).join('')}
             </tbody>
           </table>
-          <div class="card-foot">筛选条件：${esc(flt)}。共 ${s.count} 条，展示播放量前 ${topRows.length} 条${s.pending ? `；其中 ${s.pending} 条数据待回收` : ''}。评赞比 = 评论量 ÷ 点赞量</div>
-        `
-      } else {
-        const r = await DS.getCompetitors()
-        if (seq !== loadSeq) return
-        current = { rows: r.rows, rng: null, flt: '竞品分析', isDemo: r.isDemo }
-        demoSlot.innerHTML = DS.demoBanner(r.error)
-        dataBox.innerHTML = `
-          <div class="card-label">竞品数据概览</div>
-          <table class="table" style="margin-top:10px">
-            <thead><tr><th>品牌</th><th>平台</th><th class="num">内容数</th><th class="num">播放(万)</th><th class="num">点赞(万)</th><th class="num">抖音指数</th></tr></thead>
-            <tbody>
-              ${r.rows.map((c) => `
-                <tr>
-                  <td>${esc(c.brand)}</td>
-                  <td><span class="tag">${esc(c.platform)}</span></td>
-                  <td class="num">${c.posts}</td>
-                  <td class="num">${fmtNum(c.play)}</td>
-                  <td class="num">${fmtNum(c.like)}</td>
-                  <td class="num">${c.index}</td>
-                </tr>`).join('')}
-            </tbody>
-          </table>
-          <div class="card-foot">竞品名单可在数据范围卡里维护；第一版为手工/导入数据</div>
-        `
-      }
-    }
-
-    btnRun.onclick = async () => {
-      const rows = current.rows
-      if (!rows.length) return
-      btnRun.disabled = true
-      ai.start()
-      try {
-        let dataText
-        if (kind === '投放') {
-          const rng = current.rng
-          const s = DS.summarize(rows)
-          const sup = DS.bySupplier(rows)
-          const top = [...rows].sort((a, b) => b.play - a.play).slice(0, 15)
-          dataText = `投放数据（时间范围：${rng.label}；${s.count} 条，${s.pending} 条数据待回收）：
-概览：总播放 ${s.play.toFixed(1)} 万｜总点赞 ${s.like}｜总评论 ${s.comment}｜总花费 ${s.cost} 元｜评赞比 ${(s.ratio * 100).toFixed(2)}%
-按供应商汇总：
-${sup.map((x) => `${x.supplier}｜发布${x.count}条｜播放${x.play.toFixed(1)}万｜点赞${x.like}｜评论${x.comment}｜费用${x.cost}元｜评赞比${(x.ratio * 100).toFixed(2)}%`).join('\n')}
-播放量前 ${top.length} 条：
-${top.map((p) => `${p.supplier}｜${p.account}｜${p.platform}｜播放${p.play}万｜点赞${p.like}｜收藏${p.collect}｜评论${p.comment}｜费用${p.cost}元${p.title ? '｜' + String(p.title).slice(0, 30) : ''}`).join('\n')}`
-        } else {
-          dataText = '竞品数据：\n' + (await DS.getCompetitors()).rows.map((c) =>
-            `${c.brand}｜${c.platform}｜内容${c.posts}条｜播放${c.play}万｜点赞${c.like}万｜抖音指数${c.index}`
-          ).join('\n')
+        </div>
+        <div class="card-foot">筛选条件：${esc(flt)}。共 ${s.count} 条，展示${recSort === 'play' ? '播放量前' : '最近发布'} ${list.length} 条${s.pending ? `；其中 ${s.pending} 条数据待回收` : ''}。费用仅统计已发布记录</div>
+      `
+      recBox.querySelectorAll('[data-sort]').forEach((b) => {
+        b.onclick = () => {
+          if (recSort === b.dataset.sort) return
+          recSort = b.dataset.sort
+          renderCheck()
         }
-
-        const system = `你是药企新媒体投放分析助手。严格依据用户提供的背景卡、数据范围卡、分析口径卡进行分析。
-要求：1) 结论先行；2) 给出可执行建议；3) 指标口径以口径卡为准；4) 不编造数据中不存在的事实。`
-
-        const user = `${App.cardContext()}
-
-【本次任务】${kind}分析${kind === '投放' ? `（时间范围：${current.rng.label}；筛选条件：${current.flt}）` : ''}
-${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
-【数据】${current.isDemo ? '（当前为演示数据）\n' : '\n'}${dataText}
-
-请输出：核心结论、关键指标表现、值得关注的异常或机会、具体行动建议。`
-
-        await Cloud.runAI({ system, user, onDelta: ai.delta })
-        ai.done()
-      } catch (e) {
-        ai.fail(Cloud.describeAIError(e))
-      } finally {
-        btnRun.disabled = false
-      }
+      })
     }
 
-    if (kind === '投放') {
-      mountSlicer(main.querySelector('#slicerSlot'), 'analysis', () => loadData())
-    }
-    loadData()
-  }
+    async function loadData({ syncMode = null, resetAI = false } = {}) {
+      const isIncr = syncMode === 'incremental'
+      if (syncMode) resetAI = true
+      if (resetAI) resetAnalysisAI()
 
-  /* ============ 工位2：数据记录 + 漏更 ============ */
-  App.PAGES.record = function (main, params) {
-    main.innerHTML = `
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">数据记录</h1>
-          <p class="page-desc">用切片器筛选时间、供应商、平台，查看飞书已完成记录与应发未发名单。催更动作在企业微信完成。</p>
-        </div>
-        <div class="inline head-actions">
-          <button class="btn btn-ghost" id="btnIncr" title="只写入今天新增或有过更新的记录（历史记录被修改也计入），适合日常快速同步">增量同步</button>
-          <button class="btn btn-primary" id="btnPull">拉取飞书数据</button>
-        </div>
-      </div>
-      <div id="slicerSlot"></div>
-      <div id="demoSlot"></div>
-      <div class="grid split-4-6">
-        <div class="card dark" id="missBox"></div>
-        <div class="card" id="recBox"></div>
-      </div>
-      ${aiPanel('记录整理结果')}
-    `
-
-    const demoSlot = main.querySelector('#demoSlot')
-    const missBox = main.querySelector('#missBox')
-    const recBox = main.querySelector('#recBox')
-    const btnPull = main.querySelector('#btnPull')
-    const btnIncr = main.querySelector('#btnIncr')
-    const panel = main.querySelector('#aiPanel')
-    let view = { rows: [], missing: [], rng: null, flt: '', missingAll: 0, pub: null, isDemo: false }
-    let loadSeq = 0
-
-    const ai = bindAI(panel, {
-      type: 'record',
-      defaultTopic: () => '每日记录',
-      supplier: () => '',
-    })
-    panel.querySelector('#btnSave').onclick = ai.save
-
-    missBox.innerHTML = `<div class="card-label">漏更提醒</div>
-      <div class="empty-state">读取中…</div>`
-    recBox.innerHTML = `<div class="card-label">发布记录</div>
-      <div class="empty-state">读取中…</div>`
-
-    async function load({ live = false, analyze = false, mode = 'full' } = {}) {
-      const isIncr = mode === 'incremental'
-      if (live) {
+      if (syncMode) {
         btnPull.disabled = true
         btnIncr.disabled = true
         if (isIncr) btnIncr.textContent = '正在增量同步…'
         else btnPull.textContent = '正在拉取飞书…'
         const pulling = isIncr ? '正在从飞书增量同步当日新增 / 更新的记录…' : '正在从飞书拉取最新数据…'
-        missBox.innerHTML = `<div class="card-label">漏更提醒</div><div class="empty-state">${pulling}</div>`
-        recBox.innerHTML = `<div class="card-label">发布记录</div><div class="empty-state">${pulling}</div>`
-        const res = await DS.syncFromFeishu(mode)
+        if (currentTab === 'check') {
+          missBox.innerHTML = `<div class="card-label">漏更提醒</div><div class="empty-state">${pulling}</div>`
+          recBox.innerHTML = `<div class="card-label">发布记录</div><div class="empty-state">${pulling}</div>`
+        }
+        const res = await DS.syncFromFeishu(syncMode)
         btnPull.textContent = '拉取飞书数据'
         btnIncr.textContent = '增量同步'
         if (res.ok) toast(res.message)
@@ -594,14 +661,7 @@ ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
       const seq = ++loadSeq
       btnPull.disabled = true
       btnIncr.disabled = true
-      if (!analyze) {
-        panel.style.display = 'none'
-        panel.querySelector('#aiBox').textContent = ''
-        panel.querySelector('#aiStatus').textContent = ''
-        panel.querySelector('#btnSave').disabled = true
-      }
       try {
-        const st = slicerStates.record
         const rng = DS.buildRange(st.preset, st.start, st.end, st.month)
         const [pub, sch] = await Promise.all([DS.getPublish(rng), DS.getSchedule()])
         if (seq !== loadSeq) return
@@ -609,110 +669,23 @@ ${extra.value.trim() ? '【补充要求】' + extra.value.trim() + '\n' : ''}
         const missingAll = DS.getMissing(sch.rows, rng)
         const missing = DS.filterRows(missingAll, st)
         const flt = DS.filterLabel(st, rng)
-        view = { rows, missing, rng, flt, missingAll: missingAll.length, pub, isDemo: pub.isDemo }
-
-        demoSlot.innerHTML = sourceBanner(pub, rows, missing)
-
-        const overdue = missing.filter((m) => m.overdue).length
-        const dueToday = missing.filter((m) => m.dueToday).length
-        const s = DS.summarize(rows)
-        const recent = rows.slice(0, 12)
-
-        missBox.innerHTML = `
-          <div class="card-label">漏更提醒 · 应发未发</div>
-          <div class="row-between">
-            <div class="metric sm ${missing.length ? '' : 'green'}">${missing.length}<span class="metric-unit">个账号应发未发</span></div>
-            <span class="small muted">已逾期 ${overdue} · 今日待发 ${dueToday}</span>
-          </div>
-          <div class="stack" style="margin-top:16px">
-            ${missing.length ? missing.map((m) => `
-              <div class="row-between" style="padding:10px 0;border-bottom:1px solid var(--line)">
-                <div>
-                  <div class="small">${esc(m.account)}</div>
-                  <div class="small muted">${esc(m.supplier)} · ${esc(m.platform)}${m.plan_date ? ' · 计划 ' + esc(m.plan_date) : ''}</div>
-                </div>
-                <span class="tag orange">${m.overdue ? '已逾期' : '今日待发'}</span>
-              </div>`).join('') : `<div class="small muted">${missingAll.length ? '当前筛选条件下没有应发未发账号' : '当前时间范围内没有应发未发账号'}</div>`}
-          </div>
-          <div class="card-foot">判定口径：飞书"完成情况"未勾选，计划日期落在 ${esc(rng.label)} 且不晚于今天${missing.length !== missingAll.length ? `（当前筛选 ${missing.length} / 全部 ${missingAll.length} 个）` : ''}；催更去企业微信</div>
-        `
-
-        const rangeChip = `<span class="tag purple" style="margin-left:8px">${esc(rng.label)}</span>`
-        if (!rows.length) {
-          const msg = pub.rows.length
-            ? '当前筛选条件下没有发布记录，试试放宽供应商 / 平台 / 关键词，或把时间调到「近30天 / 本月」。'
-            : '这个时间范围内还没有飞书已完成的发布记录，可在上方切片器切换时间。'
-          recBox.innerHTML = `
-            <div class="card-label">发布记录${rangeChip}</div>
-            <div class="empty-state">${msg}</div>
-            <div class="card-foot">筛选条件：${esc(flt)}</div>
-          `
-        } else {
-          recBox.innerHTML = `
-            <div class="card-label">发布记录${rangeChip}</div>
-            <div class="grid grid-3" style="margin-top:6px">
-              <div class="card deep"><div class="card-label">已发布</div><div class="metric sm">${s.count}<span class="metric-unit">条</span></div></div>
-              <div class="card deep"><div class="card-label">播放</div><div class="metric sm">${fmtNum(s.play)}<span class="metric-unit">万</span></div></div>
-              <div class="card deep"><div class="card-label">花费</div><div class="metric sm">${fmtMoney(s.cost)}</div></div>
-            </div>
-            <table class="table" style="margin-top:18px">
-              <thead><tr><th>供应商</th><th>账号</th><th>平台</th><th class="num">播放(万)</th><th class="num">点赞</th></tr></thead>
-              <tbody>
-                ${recent.map((p) => `
-                  <tr>
-                    <td>${esc(p.supplier)}</td>
-                    <td>${esc(p.account)}</td>
-                    <td><span class="tag">${esc(p.platform)}</span></td>
-                    <td class="num">${fmtNum(p.play)}</td>
-                    <td class="num">${fmtNum(p.like, 0)}</td>
-                  </tr>`).join('')}
-              </tbody>
-            </table>
-            <div class="card-foot">筛选条件：${esc(flt)}。共 ${s.count} 条，展示最近 ${recent.length} 条${s.pending ? `；其中 ${s.pending} 条数据待回收` : ''}</div>
-          `
-        }
-
-        if (analyze) {
-          if (!rows.length) {
-            const pbox = panel.querySelector('#aiBox')
-            panel.style.display = 'block'
-            pbox.classList.remove('streaming')
-            pbox.classList.add('empty')
-            pbox.textContent = pub.rows.length
-              ? `当前筛选条件（${flt}）下没有已发布记录，暂无可整理的数据。`
-              : `时间范围 ${rng.label} 内还没有已发布的记录，暂无可整理的数据。先看左侧漏更提醒；等这个时间段有发布数据后再整理。`
-            panel.querySelector('#aiStatus').textContent = '暂无可分析数据'
-            panel.querySelector('#btnSave').disabled = true
-          } else {
-            ai.start()
-            const system = `你是药企新媒体投放记录助手。依据背景卡与口径卡，把指定筛选条件下的投放数据整理成简洁的记录摘要。
-要求：结论先行、数据准确、不编造；所有"概览/汇总"只针对给定的筛选条件。`
-            const sup = DS.bySupplier(rows)
-            const user = `${App.cardContext()}
-
-【时间范围】${rng.label}（来自${st.preset === 'card' ? '数据范围卡' : '切片器'}）
-【筛选条件】${flt}
-【已发布数据】${pub.isDemo ? '（当前为演示数据）' : ''}
-共 ${s.count} 条（${s.pending} 条数据待回收）｜总播放 ${s.play.toFixed(1)} 万｜总点赞 ${s.like}｜总评论 ${s.comment}｜总花费 ${s.cost} 元｜评赞比 ${(s.ratio * 100).toFixed(2)}%
-按供应商：
-${sup.map((x) => `${x.supplier}｜${x.count}条｜播放${x.play.toFixed(1)}万｜点赞${x.like}｜费用${x.cost}元`).join('\n')}
-
-【应发未发名单】${missing.length ? missing.map((m) => `${m.supplier}｜${m.account}｜${m.platform}｜计划${m.plan_date}${m.overdue ? '（已逾期）' : '（今日）'}`).join('\n') : '无'}
-
-请输出：当前筛选范围的投放概览、表现突出的内容、漏更情况与催更建议。`
-
-            await Cloud.runAI({ system, user, onDelta: ai.delta })
-            ai.done()
-          }
+        data = { rows, rng, flt, missing, missingAll, pub }
+        if (currentTab !== 'comp') {
+          renderBanner()
+          renderCheck()
+          renderAnalysisScope()
         }
       } catch (e) {
         if (seq !== loadSeq) return
-        toast('数据读取失败：' + (e.message || e), true)
-        missBox.innerHTML = `<div class="card-label">漏更提醒</div>
-          <div class="empty-state">数据读取失败，未使用空数据。请重试。</div>`
-        recBox.innerHTML = `<div class="card-label">发布记录</div>
-          <div class="empty-state">数据读取失败，未使用空数据。请重试。</div>`
-        ai.fail(Cloud.describeAIError(e))
+        const msg = '数据读取失败：' + (e.message || e) + '。请重试。'
+        toast(msg, true)
+        if (currentTab === 'check') {
+          missBox.innerHTML = `<div class="card-label">漏更提醒</div><div class="empty-state">${esc(msg)}</div>`
+          recBox.innerHTML = `<div class="card-label">发布记录</div><div class="empty-state">${esc(msg)}</div>`
+        } else if (currentTab === 'analysis') {
+          main.querySelector('#anaScope').innerHTML = `<span class="muted">${esc(msg)}</span>`
+          btnRun.disabled = true
+        }
       } finally {
         if (seq === loadSeq) {
           btnPull.disabled = false
@@ -721,10 +694,121 @@ ${sup.map((x) => `${x.supplier}｜${x.count}条｜播放${x.play.toFixed(1)}万�
       }
     }
 
-    btnPull.onclick = () => load({ live: true, analyze: true, mode: 'full' })
-    btnIncr.onclick = () => load({ live: true, analyze: false, mode: 'incremental' })
-    mountSlicer(main.querySelector('#slicerSlot'), 'record', () => load({ live: false, analyze: false }))
-    load({ live: false, analyze: params.focus === 'miss' })
+    function setTab(tab, { updateHash = true } = {}) {
+      if (tab !== 'check' && tab !== 'analysis' && tab !== 'comp') tab = 'check'
+      if (tab === currentTab) return
+      currentTab = tab
+      paintTabs()
+      if (updateHash) {
+        const p = tab === 'check' ? {} : { tab }
+        try {
+          history.replaceState(null, '', App.buildHash('data', p))
+          App.State.params = p
+        } catch (e) { /* 沙箱里 replaceState 可能受限，不影响切换 */ }
+      }
+      if (tab === 'analysis') renderAnalysisScope()
+      if (tab === 'comp') loadComp()
+      if (tab === 'check' && data) renderCheck()
+    }
+
+    btnRun.onclick = async () => {
+      if (!data || !data.rows.length) return
+      const rows = data.rows
+      const rng = data.rng
+      const s = DS.summarize(rows)
+      const sup = DS.bySupplier(rows)
+      const top = [...rows].sort((a, b) => (Number(b.play) || 0) - (Number(a.play) || 0)).slice(0, 15)
+      const missing = data.missing
+      const extraVal = main.querySelector('#extra').value.trim()
+      const token = ++anaRun
+      btnRun.disabled = true
+      anaAI.start()
+      try {
+        const dataText = `投放数据（时间范围：${rng.label}；${s.count} 条，${s.pending} 条数据待回收）：
+概览：总播放 ${s.play.toFixed(1)} 万｜总点赞 ${s.like}｜总评论 ${s.comment}｜总花费 ${s.cost} 元｜评赞比 ${(s.ratio * 100).toFixed(2)}%
+按供应商汇总：
+${sup.map((x) => `${x.supplier}｜发布${x.count}条｜播放${x.play.toFixed(1)}万｜点赞${x.like}｜评论${x.comment}｜费用${x.cost}元｜评赞比${(x.ratio * 100).toFixed(2)}%`).join('\n')}
+播放量前 ${top.length} 条：
+${top.map((p) => `${p.supplier}｜${p.account}｜${p.platform}｜播放${p.play}万｜点赞${p.like}｜收藏${p.collect}｜评论${p.comment}｜费用${p.cost}元${p.title ? '｜' + String(p.title).slice(0, 30) : ''}`).join('\n')}
+应发未发名单（${missing.length} 个账号）：
+${missing.length ? missing.map((m) => `${m.supplier}｜${m.account}｜${m.platform}｜计划${m.plan_date}${m.overdue ? '（已逾期）' : '（今日待发）'}`).join('\n') : '无'}`
+
+        const system = `你是药企新媒体投放分析助手。严格依据用户提供的背景卡、数据范围卡、分析口径卡进行分析。
+要求：1) 结论先行；2) 给出可执行建议；3) 指标口径以口径卡为准；4) 不编造数据中不存在的事实。`
+
+        const user = `${App.cardContext()}
+
+【本次任务】投放分析（时间范围：${rng.label}；筛选条件：${data.flt}）
+${extraVal ? '【补充要求】' + extraVal + '\n' : ''}【数据】${data.pub.isDemo ? '（当前为演示数据）\n' : '\n'}${dataText}
+
+请输出：核心结论、关键指标表现、值得关注的异常或机会、漏更与催更建议、具体行动建议。`
+
+        await Cloud.runAI({ system, user, onDelta: (d) => { if (token === anaRun) anaAI.delta(d) } })
+        if (token !== anaRun) return
+        anaAI.done()
+      } catch (e) {
+        if (token === anaRun) anaAI.fail(Cloud.describeAIError(e))
+      } finally {
+        if (token === anaRun) btnRun.disabled = !(data && data.rows.length)
+      }
+    }
+
+    btnCompRun.onclick = async () => {
+      if (!comp || !comp.rows.length) return
+      const c = comp
+      const extraVal = main.querySelector('#compExtra').value.trim()
+      const token = ++compRun
+      btnCompRun.disabled = true
+      compAI.start()
+      try {
+        const dataText = '竞品数据：\n' + c.rows.map((x) =>
+          `${x.brand}｜${x.platform}｜内容${x.posts}条｜播放${x.play}万｜点赞${x.like}万｜抖音指数${x.index}`
+        ).join('\n')
+        const system = `你是药企新媒体投放分析助手。严格依据用户提供的背景卡、数据范围卡、分析口径卡进行分析。
+要求：1) 结论先行；2) 给出可执行建议；3) 指标口径以口径卡为准；4) 不编造数据中不存在的事实。`
+        const user = `${App.cardContext()}
+
+【本次任务】竞品分析（竞品数据为手工导入${c.isDemo ? '，当前为演示数据' : ''}）
+${extraVal ? '【补充要求】' + extraVal + '\n' : ''}【数据】
+${dataText}
+
+请输出：竞品格局、内容与投放差异、可借鉴的机会点、具体行动建议。`
+        await Cloud.runAI({ system, user, onDelta: (d) => { if (token === compRun) compAI.delta(d) } })
+        if (token !== compRun) return
+        compAI.done()
+      } catch (e) {
+        if (token === compRun) compAI.fail(Cloud.describeAIError(e))
+      } finally {
+        if (token === compRun) btnCompRun.disabled = !(comp && comp.rows.length)
+      }
+    }
+
+    btnPull.onclick = () => loadData({ syncMode: 'full' })
+    btnIncr.onclick = () => loadData({ syncMode: 'incremental' })
+    main.querySelectorAll('.data-tab').forEach((b) => {
+      b.onclick = () => setTab(b.dataset.tab)
+    })
+
+    /* 旧入口兼容：#/analysis、#/record 与首页快捷卡统一落到新地址对应 Tab */
+    try {
+      const want = currentTab === 'check' ? {} : { tab: currentTab }
+      const h = App.buildHash('data', want)
+      if (location.hash !== h) history.replaceState(null, '', h)
+      App.State.params = want
+    } catch (e) { /* 沙箱里 replaceState 可能受限 */ }
+
+    mountSlicer(main.querySelector('#slicerSlot'), 'data', () => loadData({ resetAI: true }))
+    paintTabs()
+    loadData()
+    if (currentTab === 'comp') loadComp()
+  }
+
+  App.PAGES.analysis = function (main, params) {
+    App.go('data', { tab: params.kind === '竞品' ? 'comp' : 'analysis' })
+  }
+
+  App.PAGES.record = function () {
+    App.go('data', {})
   }
 
   /* ============ 工位3：内容审核 ============ */
@@ -786,7 +870,7 @@ ${sup.map((x) => `${x.supplier}｜${x.count}条｜播放${x.play.toFixed(1)}万�
     const file = main.querySelector('#file')
     const supplier = main.querySelector('#supplier')
     const btnRun = main.querySelector('#btnRun')
-    const panel = main.querySelector('#aiPanel')
+    const panel = main.querySelector('[data-ai-panel]')
     let kind = '脚本'
 
     const ai = bindAI(panel, {
@@ -794,7 +878,7 @@ ${sup.map((x) => `${x.supplier}｜${x.count}条｜播放${x.play.toFixed(1)}万�
       defaultTopic: () => `${kind}审核`,
       supplier: () => supplier.value.trim(),
     })
-    panel.querySelector('#btnSave').onclick = ai.save
+    panel.querySelector('[data-ai-save]').onclick = ai.save
 
     tabs.forEach((b) => {
       b.onclick = () => {
