@@ -395,22 +395,30 @@
       </div>`
   }
 
-  /* 汇总指标（播放单位为万；评赞比 = 评论量 ÷ 点赞量） */
+  /* 汇总指标（play 单位仍是万；互动 = 赞+藏+评；CPM = 千次播放成本；CPE = 单次互动成本） */
   function summarize(publish) {
     const sum = (k) => publish.reduce((a, p) => a + (Number(p[k]) || 0), 0)
     const play = sum('play')
     const like = sum('like')
+    const collect = sum('collect')
     const comment = sum('comment')
     const cost = sum('cost')
+    const engagement = like + collect + comment
+    const impressions = play * 10000
     return {
       count: publish.length,
       play,
       like,
-      collect: sum('collect'),
+      collect,
       comment,
+      engagement,
       cost,
-      ratio: like > 0 ? comment / like : 0,
-      cpm: play > 0 ? cost / play : 0,
+      ratio: like > 0 ? comment / like : null,
+      cpm: impressions > 0 ? (cost / impressions) * 1000 : null,
+      cpe: engagement > 0 ? cost / engagement : null,
+      avgPlay: publish.length ? play / publish.length : 0,
+      avgCost: publish.length ? cost / publish.length : 0,
+      engagementRate: impressions > 0 ? (engagement / impressions) * 100 : null,
       pending: publish.filter((p) => !Number(p.play) && !Number(p.like)).length,
     }
   }

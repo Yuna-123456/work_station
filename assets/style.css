@@ -769,24 +769,55 @@ textarea { resize: vertical; min-height: 120px; }
 .scope-line { margin-top: 6px; font-size: 13px; line-height: 1.7; color: var(--text-dim); }
 .scope-line b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 .scope-dot { color: var(--text-mute); margin: 0 2px; }
-.rec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.rec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
 .rec-head .card-label { margin: 0; }
-.kpi-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.kpi-strip .card { padding: 14px 14px 12px; border-radius: 14px; min-width: 0; }
+.rec-card { margin-top: 20px; }
+
+/* 漏更提醒：明细表上方通栏，条目按列流式排列 */
+.miss-card { padding: 20px 24px 18px; }
+.miss-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.miss-top .card-label { margin: 0 0 6px; }
+.miss-tags { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.miss-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px 10px; margin-top: 14px; }
+.miss-item { padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(242, 239, 227, 0.02); min-width: 0; }
+.miss-main { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.miss-account { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.miss-item .small { margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.miss-toggle { margin-top: 12px; }
+
+/* 概览指标条（6 卡：已发布/播放/总互动/评赞比/花费/CPE） */
+.kpi-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.kpi-strip.kpi-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.kpi-strip .card { padding: 13px 14px 12px; border-radius: 14px; min-width: 0; }
 .kpi-strip .card-label { margin-bottom: 6px; font-size: 12px; }
-.kpi-strip .metric.sm { font-size: 24px; letter-spacing: -.4px; white-space: nowrap; }
+.kpi-strip .metric.sm { font-size: 23px; letter-spacing: -.4px; white-space: nowrap; }
 .kpi-strip .metric-unit { font-size: 12px; margin-left: 2px; }
-.table.rec-table th { padding: 0 8px 10px; }
-.table.rec-table td { padding: 11px 8px; }
+.kpi-sub { margin-top: 7px; font-size: 11px; line-height: 1.5; color: var(--text-mute); }
+
+/* 发布记录明细表：通栏固定列宽，标题列自适应省略 */
+.table-scroll { overflow-x: auto; margin-top: 18px; }
+.table-scroll .table { min-width: 520px; }
+.table-scroll .table.rec-table { min-width: 940px; }
+.table.rec-table { table-layout: fixed; }
+.table.rec-table th { padding: 0 8px 10px; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.table.rec-table td { padding: 11px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rec-date { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.rec-title { display: block; color: var(--text); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-title-empty { color: var(--text-mute); font-size: 12px; }
+a.rec-title:hover { color: var(--green); text-decoration: underline; }
+.rec-more { display: flex; justify-content: center; margin-top: 14px; }
+
+@media (max-width: 1360px) {
+  .kpi-strip.kpi-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 @media (max-width: 1180px) {
   .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpi-strip.kpi-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
   .data-tabs-note { width: 100%; margin-left: 0; }
   .kpi-strip .metric.sm { font-size: 22px; }
+  .kpi-strip.kpi-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .miss-card { padding: 18px 16px 16px; }
+  .miss-grid { grid-template-columns: 1fr; }
 }
-
-.table-scroll { overflow-x: auto; margin-top: 18px; }
-.table-scroll .table { min-width: 520px; }
-.table.rec-table th,
-.table.rec-table td { white-space: nowrap; }

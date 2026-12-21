@@ -3,6 +3,40 @@
   const { toast, esc, fmtNum, fmtMoney } = App
   const DS = window.DataSource
 
+  /* ---------- 播放 / 互动展示 ----------
+     库里 play 以「万」存储（飞书回填 4 位小数）；不足 1 万时按精确次数显示，避免几百播放被舍成 0 */
+  function playParts(wan) {
+    const raw = Math.round((Number(wan) || 0) * 10000)
+    if (raw >= 100000000) return { num: fmtNum(raw / 100000000, 2), unit: '亿' }
+    if (raw >= 10000) return { num: fmtNum(raw / 10000, raw >= 100000 ? 1 : 2), unit: '万' }
+    return { num: raw.toLocaleString('zh-CN'), unit: '次' }
+  }
+  function playText(wan) {
+    const p = playParts(wan)
+    return p.unit === '次' ? p.num : p.num + p.unit
+  }
+  function rawPlay(wan) { return Math.round((Number(wan) || 0) * 10000) }
+  function compactCount(n) {
+    const v = Number(n) || 0
+    if (v >= 10000) return fmtNum(v / 10000, v >= 100000 ? 1 : 2) + '万'
+    return fmtNum(v, 0)
+  }
+  function countParts(n) {
+    const v = Number(n) || 0
+    if (v >= 1000000) return { num: fmtNum(v / 10000, 1), unit: '万次' }
+    return { num: fmtNum(v, 0), unit: '次' }
+  }
+  function costRateText(v) {
+    if (v == null) return '—'
+    const n = Number(v)
+    return '¥' + n.toFixed(n >= 10 ? 1 : 2)
+  }
+  function isPendingRow(p) { return !Number(p.play) && !Number(p.like) }
+  function safeUrl(u) {
+    const s = String(u || '').trim()
+    return /^https?:\/\//i.test(s) ? s : ''
+  }
+
   function sourceBanner(r, rows, missing) {
     if (r.isDemo) return DS.demoBanner(r.error)
     return DS.liveBanner(r.meta, r.range, { rows: Array.isArray(rows) ? rows : r.rows, missing })
@@ -382,10 +416,8 @@
       <div class="comp-note" id="compNote" style="display:none">竞品分析使用数据范围卡里手工维护的竞品名单，<b>不受上方筛选条件影响</b>，因此这里不显示切片器。</div>
       <div id="demoSlot"></div>
       <section id="panelCheck">
-        <div class="grid split-4-6">
-          <div class="card dark" id="missBox"></div>
-          <div class="card" id="recBox"></div>
-        </div>
+        <div class="card dark miss-card" id="missBox"></div>
+        <div class="card rec-card" id="recBox"></div>
       </section>
       <section id="panelAnalysis" style="display:none">
         <div class="card">
@@ -454,6 +486,8 @@
     let compPromise = null
     let loadSeq = 0
     let recSort = 'recent'
+    let recLimit = 12
+    let missExpanded = false
     let anaRun = 0
     let compRun = 0
 
@@ -547,7 +581,7 @@
         btnRun.disabled = true
         return
       }
-      scope.innerHTML = `${esc(parts.join(' · '))} <span class="scope-dot">·</span> <b>${s.count}</b> 条 · 播放 <b>${fmtNum(s.play)}</b> 万 · 花费 <b>${fmtMoney(s.cost)}</b>`
+      scope.innerHTML = `${esc(parts.join(' · '))} <span class="scope-dot">·</span> <b>${s.count}</b> 条 · 播放 <b>${esc(playText(s.play))}</b> · 互动 <b>${fmtNum(s.engagement, 0)}</b> · 花费 <b>${fmtMoney(s.cost)}</b>`
       btnRun.disabled = false
     }
 
@@ -560,24 +594,34 @@
       const sorted = recSort === 'play'
         ? [...rows].sort((a, b) => (Number(b.play) || 0) - (Number(a.play) || 0))
         : rows
-      const list = sorted.slice(0, 12)
+      const list = sorted.slice(0, recLimit)
 
+      const missCap = 12
+      const shownMiss = missExpanded ? missing : missing.slice(0, missCap)
       missBox.innerHTML = `
-        <div class="card-label">漏更提醒 · 应发未发</div>
-        <div class="row-between">
-          <div class="metric sm ${missing.length ? '' : 'green'}">${missing.length}<span class="metric-unit">个账号应发未发</span></div>
-          <span class="small muted">已逾期 ${overdue} · 今日待发 ${dueToday}</span>
+        <div class="miss-top">
+          <div>
+            <div class="card-label">漏更提醒 · 应发未发</div>
+            <div class="metric sm ${missing.length ? '' : 'green'}">${missing.length}<span class="metric-unit">个账号应发未发</span></div>
+          </div>
+          <div class="miss-tags">
+            <span class="tag orange">已逾期 ${overdue}</span>
+            <span class="tag">今日待发 ${dueToday}</span>
+          </div>
         </div>
-        <div class="stack" style="margin-top:16px">
-          ${missing.length ? missing.map((m) => `
-            <div class="row-between" style="padding:10px 0;border-bottom:1px solid var(--line)">
-              <div>
-                <div class="small">${esc(m.account)}</div>
-                <div class="small muted">${esc(m.supplier)} · ${esc(m.platform)}${m.plan_date ? ' · 计划 ' + esc(m.plan_date) : ''}</div>
-              </div>
-              <span class="tag orange">${m.overdue ? '已逾期' : '今日待发'}</span>
-            </div>`).join('') : `<div class="small muted">${missingAll.length ? '当前筛选条件下没有应发未发账号' : '当前时间范围内没有应发未发账号'}</div>`}
-        </div>
+        ${missing.length
+          ? `<div class="miss-grid">
+              ${shownMiss.map((m) => `
+                <div class="miss-item">
+                  <div class="miss-main">
+                    <span class="miss-account" title="${esc(m.account)}">${esc(m.account)}</span>
+                    <span class="tag ${m.overdue ? 'orange' : ''}">${m.overdue ? '已逾期' : '今日待发'}</span>
+                  </div>
+                  <div class="small muted">${esc(m.supplier)} · ${esc(m.platform)}${m.plan_date ? ' · 计划 ' + esc(m.plan_date) : ''}</div>
+                </div>`).join('')}
+            </div>
+            ${missing.length > missCap ? `<button class="btn btn-ghost btn-sm miss-toggle" type="button" data-miss-toggle>${missExpanded ? '收起' : `展开全部 ${missing.length} 个`}</button>` : ''}`
+          : `<div class="small muted" style="margin-top:12px">${missingAll.length ? '当前筛选条件下没有应发未发账号' : '当前时间范围内没有应发未发账号'}</div>`}
         <div class="card-foot">判定口径：飞书"完成情况"未勾选，计划日期落在 ${esc(rng.label)} 且不晚于今天${missing.length !== missingAll.length ? `（当前筛选 ${missing.length} / 全部 ${missingAll.length} 个）` : ''}；催更去企业微信</div>
       `
 
@@ -594,6 +638,18 @@
         return
       }
 
+      const play = playParts(s.play)
+      const inter = countParts(s.engagement)
+      const ratioHtml = s.ratio == null ? '—' : `${(s.ratio * 100).toFixed(2)}<span class="metric-unit">%</span>`
+      const accounts = new Set(rows.map((p) => `${p.supplier}|${p.account}`)).size
+      const playSub = [
+        `条均 ${playText(s.avgPlay)}`,
+        s.cpm == null ? '' : `CPM ${costRateText(s.cpm)}`,
+      ].filter(Boolean).join(' · ')
+      const cpeHtml = s.cpe == null ? '—' : costRateText(s.cpe)
+      const restCount = sorted.length - list.length
+      const dash = '<span class="muted">—</span>'
+
       recBox.innerHTML = `
         <div class="rec-head">
           <div class="card-label">发布记录${rangeChip}</div>
@@ -602,37 +658,93 @@
             <button class="seg-btn ${recSort === 'play' ? 'active' : ''}" data-sort="play" type="button">播放 Top</button>
           </div>
         </div>
-        <div class="kpi-strip">
-          <div class="card deep"><div class="card-label">已发布</div><div class="metric sm">${s.count}<span class="metric-unit">条</span></div></div>
-          <div class="card deep"><div class="card-label">播放</div><div class="metric sm">${fmtNum(s.play)}<span class="metric-unit">万</span></div></div>
-          <div class="card deep"><div class="card-label">评赞比</div><div class="metric sm green">${(s.ratio * 100).toFixed(2)}<span class="metric-unit">%</span></div></div>
-          <div class="card deep"><div class="card-label">花费</div><div class="metric sm">${fmtMoney(s.cost)}</div></div>
+        <div class="kpi-strip kpi-6">
+          <div class="card deep">
+            <div class="card-label">已发布</div>
+            <div class="metric sm">${s.count}<span class="metric-unit">条</span></div>
+            <div class="kpi-sub">${accounts} 个账号${s.pending ? ` · 待回收 ${s.pending} 条` : ''}</div>
+          </div>
+          <div class="card deep">
+            <div class="card-label">播放</div>
+            <div class="metric sm">${play.num}<span class="metric-unit">${play.unit}</span></div>
+            <div class="kpi-sub">${esc(playSub)}</div>
+          </div>
+          <div class="card deep">
+            <div class="card-label">总互动</div>
+            <div class="metric sm">${inter.num}<span class="metric-unit">${inter.unit}</span></div>
+            <div class="kpi-sub" title="赞 ${fmtNum(s.like, 0)} · 评 ${fmtNum(s.comment, 0)} · 藏 ${fmtNum(s.collect, 0)}">赞 ${compactCount(s.like)} · 评 ${compactCount(s.comment)} · 藏 ${compactCount(s.collect)}</div>
+          </div>
+          <div class="card deep">
+            <div class="card-label">评赞比</div>
+            <div class="metric sm green">${ratioHtml}</div>
+            <div class="kpi-sub">${s.like > 0 ? '评论 ÷ 点赞' : '暂无点赞数据'}</div>
+          </div>
+          <div class="card deep">
+            <div class="card-label">花费</div>
+            <div class="metric sm">${fmtMoney(s.cost)}</div>
+            <div class="kpi-sub">单条均价 ${fmtMoney(s.avgCost)}</div>
+          </div>
+          <div class="card deep">
+            <div class="card-label">CPE</div>
+            <div class="metric sm">${cpeHtml}</div>
+            <div class="kpi-sub">花费 ÷ 总互动</div>
+          </div>
         </div>
         <div class="table-scroll">
           <table class="table rec-table">
-            <thead><tr><th>供应商</th><th>账号</th><th>平台</th><th class="num">播放(万)</th><th class="num">点赞</th><th class="num">费用</th></tr></thead>
+            <colgroup>
+              <col style="width:96px"><col style="width:84px"><col style="width:116px"><col style="width:80px"><col>
+              <col style="width:88px"><col style="width:58px"><col style="width:54px"><col style="width:54px"><col style="width:86px">
+            </colgroup>
+            <thead><tr>
+              <th>发布日期</th><th>供应商</th><th>账号</th><th>平台</th><th>内容标题</th>
+              <th class="num">播放量</th><th class="num">点赞</th><th class="num">评论</th><th class="num">收藏</th><th class="num">费用</th>
+            </tr></thead>
             <tbody>
-              ${list.map((p) => `
+              ${list.map((p) => {
+                const pend = isPendingRow(p)
+                const url = safeUrl(p.url)
+                const title = p.title ? esc(p.title) : ''
+                const titleCell = title
+                  ? (url ? `<a class="rec-title" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${title}">${title}</a>`
+                         : `<span class="rec-title" title="${title}">${title}</span>`)
+                  : (url ? `<a class="rec-title rec-title-empty" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="飞书未填标题，点击打开作品链接">未填标题 · 打开作品 ↗</a>`
+                         : `<span class="muted">未填标题</span>`)
+                const playCell = pend
+                  ? `<span class="tag" title="飞书未回填播放量与点赞量">待回收</span>`
+                  : `<span title="${rawPlay(p.play).toLocaleString('zh-CN')} 次">${playText(p.play)}</span>`
+                return `
                 <tr>
-                  <td>${esc(p.supplier)}</td>
-                  <td>${esc(p.account)}</td>
+                  <td class="rec-date">${p.publish_date ? esc(p.publish_date) : dash}</td>
+                  <td title="${esc(p.supplier)}">${esc(p.supplier)}</td>
+                  <td title="${esc(p.account)}">${esc(p.account)}</td>
                   <td><span class="tag">${esc(p.platform)}</span></td>
-                  <td class="num">${fmtNum(p.play)}</td>
-                  <td class="num">${fmtNum(p.like, 0)}</td>
+                  <td>${titleCell}</td>
+                  <td class="num">${playCell}</td>
+                  <td class="num">${pend ? dash : fmtNum(p.like, 0)}</td>
+                  <td class="num">${pend ? dash : fmtNum(p.comment, 0)}</td>
+                  <td class="num">${pend ? dash : fmtNum(p.collect, 0)}</td>
                   <td class="num">${fmtMoney(p.cost)}</td>
-                </tr>`).join('')}
+                </tr>`
+              }).join('')}
             </tbody>
           </table>
         </div>
-        <div class="card-foot">筛选条件：${esc(flt)}。共 ${s.count} 条，展示${recSort === 'play' ? '播放量前' : '最近发布'} ${list.length} 条${s.pending ? `；其中 ${s.pending} 条数据待回收` : ''}。费用仅统计已发布记录</div>
+        ${restCount > 0 ? `<div class="rec-more"><button class="btn btn-ghost btn-sm" type="button" data-more>再显示 ${Math.min(24, restCount)} 条（还有 ${restCount} 条）</button></div>` : ''}
+        <div class="card-foot">筛选条件：${esc(flt)}。共 ${s.count} 条，展示${recSort === 'play' ? '播放量前' : '最近发布'} ${list.length} 条${s.pending ? `；其中 ${s.pending} 条数据待回收（待回收 = 飞书未回填播放量与点赞，表中以标签标出）` : ''}。播放量不足 1 万时按实际次数显示；费用仅统计已发布记录</div>
       `
       recBox.querySelectorAll('[data-sort]').forEach((b) => {
         b.onclick = () => {
           if (recSort === b.dataset.sort) return
           recSort = b.dataset.sort
+          recLimit = 12
           renderCheck()
         }
       })
+      const moreBtn = recBox.querySelector('[data-more]')
+      if (moreBtn) moreBtn.onclick = () => { recLimit += 24; renderCheck() }
+      const missToggle = missBox.querySelector('[data-miss-toggle]')
+      if (missToggle) missToggle.onclick = () => { missExpanded = !missExpanded; renderCheck() }
     }
 
     async function loadData({ syncMode = null, resetAI = false } = {}) {
@@ -670,6 +782,8 @@
         const missing = DS.filterRows(missingAll, st)
         const flt = DS.filterLabel(st, rng)
         data = { rows, rng, flt, missing, missingAll, pub }
+        recLimit = 12
+        missExpanded = false
         if (currentTab !== 'comp') {
           renderBanner()
           renderCheck()
@@ -724,12 +838,15 @@
       btnRun.disabled = true
       anaAI.start()
       try {
+        const ratioText = s.ratio == null ? '—' : (s.ratio * 100).toFixed(2) + '%'
+        const cpmText = s.cpm == null ? '—' : '¥' + s.cpm.toFixed(2)
+        const cpeText = s.cpe == null ? '—' : '¥' + s.cpe.toFixed(2)
         const dataText = `投放数据（时间范围：${rng.label}；${s.count} 条，${s.pending} 条数据待回收）：
-概览：总播放 ${s.play.toFixed(1)} 万｜总点赞 ${s.like}｜总评论 ${s.comment}｜总花费 ${s.cost} 元｜评赞比 ${(s.ratio * 100).toFixed(2)}%
+概览：总播放 ${rawPlay(s.play)} 次｜总点赞 ${s.like}｜总评论 ${s.comment}｜总收藏 ${s.collect}｜总互动 ${s.engagement}｜总花费 ${s.cost} 元｜评赞比 ${ratioText}（评论÷点赞）｜CPM ${cpmText}（千次播放成本）｜CPE ${cpeText}（单次互动成本）
 按供应商汇总：
-${sup.map((x) => `${x.supplier}｜发布${x.count}条｜播放${x.play.toFixed(1)}万｜点赞${x.like}｜评论${x.comment}｜费用${x.cost}元｜评赞比${(x.ratio * 100).toFixed(2)}%`).join('\n')}
+${sup.map((x) => `${x.supplier}｜发布${x.count}条｜播放${rawPlay(x.play)}次｜点赞${x.like}｜评论${x.comment}｜费用${x.cost}元｜评赞比${x.like > 0 ? (x.ratio * 100).toFixed(2) + '%' : '—'}`).join('\n')}
 播放量前 ${top.length} 条：
-${top.map((p) => `${p.supplier}｜${p.account}｜${p.platform}｜播放${p.play}万｜点赞${p.like}｜收藏${p.collect}｜评论${p.comment}｜费用${p.cost}元${p.title ? '｜' + String(p.title).slice(0, 30) : ''}`).join('\n')}
+${top.map((p) => `${p.publish_date || '日期未填'}｜${p.supplier}｜${p.account}｜${p.platform}｜播放${rawPlay(p.play)}次｜点赞${p.like}｜评论${p.comment}｜收藏${p.collect}｜费用${p.cost}元${p.title ? '｜' + String(p.title).slice(0, 30) : ''}${isPendingRow(p) ? '｜数据待回收' : ''}`).join('\n')}
 应发未发名单（${missing.length} 个账号）：
 ${missing.length ? missing.map((m) => `${m.supplier}｜${m.account}｜${m.platform}｜计划${m.plan_date}${m.overdue ? '（已逾期）' : '（今日待发）'}`).join('\n') : '无'}`
 
