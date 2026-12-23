@@ -821,3 +821,11 @@ a.rec-title:hover { color: var(--green); text-decoration: underline; }
   .miss-card { padding: 18px 16px 16px; }
   .miss-grid { grid-template-columns: 1fr; }
 }
+
+/* ---------- 内容审核：规则折叠 ---------- */
+.rule-fold { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+.rule-fold summary { cursor: pointer; font-size: 12px; color: var(--text-dim); list-style: none; display: flex; align-items: center; gap: 6px; }
+.rule-fold summary::-webkit-details-marker { display: none; }
+.rule-fold summary::before { content: "▸"; color: var(--text-mute); font-size: 10px; }
+.rule-fold[open] summary::before { content: "▾"; }
+.rule-pre { margin: 10px 0 0; font-family: inherit; font-size: 12px; line-height: 1.75; color: var(--text-dim); white-space: pre-wrap; max-height: 280px; overflow-y: auto; padding-right: 4px; }
