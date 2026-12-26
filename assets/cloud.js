@@ -1,8 +1,8 @@
 /* 云服务接入：单例客户端 + 数据访问 + AI 调用 */
 const PUBLIC_CONFIG = {
-  endpoint: 'https://workbench-ai-44461.app.workbuddy.host',
+  endpoint: 'https://ad-data-hub.app.workbuddy.host',
   oauthRelayBaseUrl: 'https://www.workbuddy.cn/v2/as/genie-baas/oauth',
-  publishableKey: 'wbpk_Abo9uVxIBFApiEgC1AnH7Z_0eTg6fR7CHh6Gk0rzrhVqWHrzWi3cDkk',
+  publishableKey: 'wbpk_9vdt6hAdnxNABzyBGBbGXj_A6g0z9RyK6mt1qX0oCscMU0KYhaNq8if',
 }
 
 let cloud = null
