@@ -1,6 +1,7 @@
-/* 知识库板块：列表 + 编辑；乐享 / ima 由 WorkBuddy 在对话里直接检索并写入 */
+/* 知识库板块：LLM Wiki 页面列表（按目录分类导航）+ 搜索；wiki 页只读（文件维护），其他来源可编辑 */
 (function () {
   const { toast, esc, fmtDate } = App
+  const FOLDER_ORDER = ['产品事实', '方法', '案例', '竞品', '规律']
 
   App.PAGES.knowledge = function (main) {
     main.innerHTML = `
@@ -14,6 +15,7 @@
           <div class="card-label" style="margin:0">知识列表</div>
           <input type="text" id="kSearch" style="max-width:260px" placeholder="搜索">
         </div>
+        <div class="seg" id="kFolders" style="margin-top:14px;display:none"></div>
         <div id="kList" style="margin-top:16px"></div>
       </div>
 
@@ -48,11 +50,14 @@
     const btnSave = main.querySelector('#btnSave')
     const kList = main.querySelector('#kList')
     const kSearch = main.querySelector('#kSearch')
+    const kFolders = main.querySelector('#kFolders')
     const kbCount = main.querySelector('#kbCount')
 
     let editingId = null
+    let activeFolder = '全部'
 
     const SRC = {
+      wiki: { name: '知识页', tag: 'green' },
       manual: { name: '手动', tag: '' },
       ima: { name: 'ima', tag: 'purple' },
       lexiang: { name: '乐享', tag: 'orange' },
@@ -92,22 +97,59 @@
       }
     }
 
+    function folderOf(r) { return r.folder || '未分类' }
+
+    function folderList(rows) {
+      const set = new Set(rows.map(folderOf))
+      const ordered = FOLDER_ORDER.filter((f) => set.has(f))
+      set.forEach((f) => { if (!FOLDER_ORDER.includes(f)) ordered.push(f) })
+      return ordered
+    }
+
+    function renderFolders(rows) {
+      const folders = folderList(rows)
+      if (folders.length <= 1) {
+        kFolders.style.display = 'none'
+        kFolders.innerHTML = ''
+        activeFolder = '全部'
+        return
+      }
+      if (activeFolder !== '全部' && !folders.includes(activeFolder)) activeFolder = '全部'
+      kFolders.style.display = ''
+      kFolders.innerHTML = ['全部', ...folders].map((f) =>
+        `<button type="button" class="seg-btn ${activeFolder === f ? 'active' : ''}" data-folder="${esc(f)}">${esc(f)}</button>`
+      ).join('')
+      kFolders.querySelectorAll('[data-folder]').forEach((b) => {
+        b.onclick = () => { activeFolder = b.dataset.folder; renderList() }
+      })
+    }
+
     function renderList() {
-      const rows = App.State.knowledge
-      kbCount.textContent = rows.length + ' 条'
+      const rows = App.State.knowledge || []
+      kbCount.textContent = rows.length + ' 页'
+      renderFolders(rows)
       const q = kSearch.value.trim().toLowerCase()
-      const filtered = q
-        ? rows.filter((r) => r.title.toLowerCase().includes(q) || r.content.toLowerCase().includes(q))
-        : rows
+      const filtered = rows.filter((r) => {
+        if (activeFolder !== '全部' && folderOf(r) !== activeFolder) return false
+        if (!q) return true
+        return [r.title, r.content, r.tags].some((v) => (v || '').toLowerCase().includes(q))
+      })
 
       if (!filtered.length) {
-        kList.innerHTML = `<div class="empty-state">${q ? '没有匹配的知识' : '暂无知识 · 在对话里让 WorkBuddy 同步乐享 / ima 即可'}</div>`
+        kList.innerHTML = `<div class="empty-state">${q ? '没有匹配的知识' : activeFolder !== '全部' ? '这个分类还没有内容' : '暂无知识 · 在对话里让 WorkBuddy 同步 / 入库即可'}</div>`
         return
       }
 
       kList.innerHTML = filtered
         .map((r) => {
           const si = srcInfo(r.source)
+          const isWiki = r.source === 'wiki'
+          const actions = isWiki
+            ? `<span class="small muted" style="white-space:nowrap">文件维护</span>`
+            : `<div class="inline">
+                  <button class="btn btn-ghost btn-sm" data-edit="${r.id}">编辑</button>
+                  <button class="btn btn-ghost btn-sm" data-del="${r.id}">删除</button>
+                </div>`
           return `
             <div class="card deep" style="margin-bottom:12px;padding:16px 18px">
               <div class="row-between">
@@ -115,14 +157,12 @@
                   <div style="font-size:15px;font-weight:700">${esc(r.title)}</div>
                   <div class="small muted" style="margin-top:4px">
                     <span class="tag ${si.tag}">${si.name}</span>
+                    ${r.folder ? ` · ${esc(r.folder)}` : ''}
                     ${r.tags ? ` · ${esc(r.tags)}` : ''}
                     · ${fmtDate(r.updated_at)}
                   </div>
                 </div>
-                <div class="inline">
-                  <button class="btn btn-ghost btn-sm" data-edit="${r.id}">编辑</button>
-                  <button class="btn btn-ghost btn-sm" data-del="${r.id}">删除</button>
-                </div>
+                ${actions}
               </div>
               <div class="small muted" style="margin-top:10px;white-space:pre-wrap;max-height:84px;overflow:hidden">${esc(r.content.slice(0, 260))}${r.content.length > 260 ? '…' : ''}</div>
             </div>`
