@@ -195,6 +195,14 @@ try {
   if (cardChannel) cardChannel.onmessage = () => handleCardsChanged()
 } catch (e) { /* 沙箱预览不支持时忽略，靠进入页面时重读兜底 */ }
 
+/* 单次请求超时保护：云端偶发卡住时也能在超时后回落，不拖死页面 */
+function withTimeout(promise, ms) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('连接超时')), ms)),
+  ])
+}
+
 async function renderPage() {
   const seq = ++renderSeq
   const main = document.getElementById('main')
@@ -207,15 +215,19 @@ async function renderPage() {
   if (window.DataSource && typeof window.DataSource.refreshSchedule === 'function') {
     window.DataSource.refreshSchedule().catch(() => null)
   }
-  // 进入任何页面前重读三张卡：在别处改了数据范围卡，这里切回来就按新范围取数
-  try {
-    const cards = await Cloud.loadCards()
-    if (seq !== renderSeq) return
-    State.cards = cards
-  } catch (e) { /* 读取失败沿用当前内存值 */ }
-  if (seq !== renderSeq) return
+  // 先渲染页面骨架，不阻塞云端；三张卡后台重读后按需回填
   main.innerHTML = ''
   fn(main, State.params)
+  // 在别处改了数据范围卡，这里切回来就按新范围取数（仅供 AI 上下文与「我的档案」页）
+  try {
+    const cards = await withTimeout(Cloud.loadCards(), 8000)
+    if (seq !== renderSeq) return
+    State.cards = cards
+    if (State.page === 'cards') {
+      main.innerHTML = ''
+      fn(main, State.params)
+    }
+  } catch (e) { /* 读取失败沿用当前内存值 */ }
 }
 
 async function boot() {
@@ -226,21 +238,29 @@ async function boot() {
     try { history.replaceState(null, '', buildHash(initial.page, initial.params)) } catch (e) {}
   }
   renderNav()
-  const main = document.getElementById('main')
-  main.innerHTML = `<div class="empty-state">正在连接工作台数据…</div>`
-  try {
-    State.cards = await Cloud.loadCards()
-  } catch (e) {
-    toast('三张卡读取失败：' + (e.message || e), true)
-    State.cards = { background: '', datarange: '', metrics: '' }
-  }
-  try {
-    State.knowledge = await Cloud.listKnowledge()
-  } catch (e) {
-    toast('知识库读取失败：' + (e.message || e), true)
-    State.knowledge = []
-  }
+  /* 先渲染页面骨架，云端数据后台补齐：
+     侧边预览对首屏等待很敏感，云端冷启动慢时不能一直停在「正在连接」白屏 */
   renderPage()
+
+  const needRefresh = () => ['cards', 'knowledge', 'review'].includes(State.page)
+  let changed = false
+
+  await Promise.all([
+    withTimeout(Cloud.loadCards(), 8000)
+      .then((cards) => { State.cards = cards; changed = true })
+      .catch((e) => {
+        toast('三张卡读取失败：' + (e.message || e), true)
+        State.cards = { background: '', datarange: '', metrics: '' }
+      }),
+    withTimeout(Cloud.listKnowledge(), 8000)
+      .then((rows) => { State.knowledge = rows; changed = true })
+      .catch((e) => {
+        toast('知识库读取失败：' + (e.message || e), true)
+        State.knowledge = []
+      }),
+  ])
+
+  if (changed && needRefresh()) renderPage()
 }
 
 window.App = { State, NAV, PAGES, go, buildHash, toast, esc, fmtNum, fmtMoney, fmtDate, currentMonth, cardContext, renderPage, refreshCards, notifyCardsChanged, boot }
