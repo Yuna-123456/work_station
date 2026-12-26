@@ -397,12 +397,9 @@
     const initialTab = params.tab === 'analysis' || params.tab === 'comp' ? params.tab : 'check'
     main.innerHTML = `
       <div class="page-head">
-        <div>
-          <h1 class="page-title">数据中心</h1>
-          <p class="page-desc">核对发布与漏更、做投放分析、看竞品；明细核对与投放分析共用同一套筛选，选一次两边生效。</p>
-        </div>
+        <h1 class="page-title">数据中心</h1>
         <div class="inline head-actions">
-          <button class="btn btn-ghost" id="btnIncr" title="只写入今天新增或有过更新的记录（历史记录被修改也计入），适合日常快速同步">增量同步</button>
+          <button class="btn btn-ghost" id="btnIncr" title="只同步今天新增或更新的记录">增量同步</button>
           <button class="btn btn-primary" id="btnPull">拉取飞书数据</button>
         </div>
       </div>
@@ -410,10 +407,8 @@
         <button class="data-tab" role="tab" data-tab="check">明细核对</button>
         <button class="data-tab" role="tab" data-tab="analysis">投放分析</button>
         <button class="data-tab" role="tab" data-tab="comp">竞品分析</button>
-        <span class="data-tabs-note" id="tabsNote">明细核对与投放分析共用上方筛选</span>
       </div>
       <div id="slicerSlot"></div>
-      <div class="comp-note" id="compNote" style="display:none">竞品分析使用数据范围卡里手工维护的竞品名单，<b>不受上方筛选条件影响</b>，因此这里不显示切片器。</div>
       <div id="demoSlot"></div>
       <section id="panelCheck">
         <div class="card dark miss-card" id="missBox"></div>
@@ -425,7 +420,6 @@
             <div style="min-width:0;flex:1">
               <div class="card-label" style="margin:0">本次分析范围</div>
               <div class="scope-line" id="anaScope">读取数据中…</div>
-              <div class="small muted" style="margin-top:4px">三张卡自动带入，不重复交代背景；在上方改筛选，这里同步更新</div>
             </div>
             <button class="btn btn-primary" id="btnRun">开始分析</button>
           </div>
@@ -442,7 +436,6 @@
             <div style="min-width:0;flex:1">
               <div class="card-label" style="margin:0">本次分析范围</div>
               <div class="scope-line" id="compScope">读取竞品数据中…</div>
-              <div class="small muted" style="margin-top:4px">背景卡 + 分析口径卡 + 竞品名单自动带入，与发布数据分开</div>
             </div>
             <button class="btn btn-primary" id="btnCompRun">开始分析</button>
           </div>
@@ -457,7 +450,6 @@
 
     const st = slicerStates.data
     const demoSlot = main.querySelector('#demoSlot')
-    const compNote = main.querySelector('#compNote')
     const missBox = main.querySelector('#missBox')
     const recBox = main.querySelector('#recBox')
     const btnPull = main.querySelector('#btnPull')
@@ -513,10 +505,6 @@
       main.querySelector('#panelAnalysis').style.display = currentTab === 'analysis' ? '' : 'none'
       main.querySelector('#panelComp').style.display = currentTab === 'comp' ? '' : 'none'
       main.querySelector('#slicerSlot').style.display = currentTab === 'comp' ? 'none' : ''
-      compNote.style.display = currentTab === 'comp' ? '' : 'none'
-      main.querySelector('#tabsNote').textContent = currentTab === 'comp'
-        ? '竞品名单手工维护，与发布数据分开'
-        : '明细核对与投放分析共用上方筛选'
       renderBanner()
     }
 
@@ -545,12 +533,12 @@
       const rows = c.rows || []
       const scope = main.querySelector('#compScope')
       if (!rows.length) {
-        scope.innerHTML = `<span class="muted">竞品名单为空，可先在「我的档案 → 数据范围卡」里维护竞品名单</span>`
+        scope.innerHTML = `<span class="muted">竞品名单为空（在「我的档案」数据范围卡维护）</span>`
         btnCompRun.disabled = true
         return
       }
       const plats = Array.from(new Set(rows.map((r) => r.platform).filter(Boolean))).join(' / ')
-      scope.innerHTML = `<b>${rows.length}</b> 个竞品品牌${plats ? ' · ' + esc(plats) : ''} · 手工导入数据${c.isDemo ? '（当前为演示数据）' : ''}`
+      scope.innerHTML = `<b>${rows.length}</b> 个竞品品牌${plats ? ' · ' + esc(plats) : ''}${c.isDemo ? ' · 演示数据' : ''}`
       btnCompRun.disabled = false
     }
 
@@ -561,7 +549,7 @@
         renderCompView(c)
       } catch (e) {
         if (currentTab !== 'comp') return
-        const msg = '竞品数据读取失败：' + (e.message || e) + '。请切换标签后重试。'
+        const msg = '竞品数据读取失败：' + (e.message || e)
         main.querySelector('#compScope').innerHTML = `<span class="muted">${esc(msg)}</span>`
         demoSlot.innerHTML = ''
         btnCompRun.disabled = true
@@ -577,7 +565,7 @@
       if (kw) parts.push(`关键词「${kw}」`)
       const scope = main.querySelector('#anaScope')
       if (!data.rows.length) {
-        scope.innerHTML = `<span class="muted">${esc(parts.join(' · '))} · 当前筛选下没有已发布记录，可放宽筛选或调整时间范围</span>`
+        scope.innerHTML = `<span class="muted">${esc(parts.join(' · '))} · 暂无数据</span>`
         btnRun.disabled = true
         return
       }
@@ -622,18 +610,14 @@
             </div>
             ${missing.length > missCap ? `<button class="btn btn-ghost btn-sm miss-toggle" type="button" data-miss-toggle>${missExpanded ? '收起' : `展开全部 ${missing.length} 个`}</button>` : ''}`
           : `<div class="small muted" style="margin-top:12px">${missingAll.length ? '当前筛选条件下没有应发未发账号' : '当前时间范围内没有应发未发账号'}</div>`}
-        <div class="card-foot">判定口径：飞书"完成情况"未勾选，计划日期落在 ${esc(rng.label)} 且不晚于今天${missing.length !== missingAll.length ? `（当前筛选 ${missing.length} / 全部 ${missingAll.length} 个）` : ''}；催更去企业微信</div>
       `
 
       const rangeChip = `<span class="tag purple" style="margin-left:8px">${esc(rng.label)}</span>`
       if (!rows.length) {
-        const msg = pub.rows.length
-          ? '当前筛选条件下没有发布记录，试试放宽供应商 / 平台 / 关键词，或把时间调到「近30天 / 本月」。'
-          : '这个时间范围内还没有飞书已完成的发布记录，可在上方切片器切换时间。'
+        const msg = pub.rows.length ? '当前筛选下暂无发布记录' : '所选时间范围内暂无发布记录'
         recBox.innerHTML = `
           <div class="card-label">发布记录${rangeChip}</div>
           <div class="empty-state">${msg}</div>
-          <div class="card-foot">筛选条件：${esc(flt)}</div>
         `
         return
       }
@@ -731,7 +715,6 @@
           </table>
         </div>
         ${restCount > 0 ? `<div class="rec-more"><button class="btn btn-ghost btn-sm" type="button" data-more>再显示 ${Math.min(24, restCount)} 条（还有 ${restCount} 条）</button></div>` : ''}
-        <div class="card-foot">筛选条件：${esc(flt)}。共 ${s.count} 条，展示${recSort === 'play' ? '播放量前' : '最近发布'} ${list.length} 条${s.pending ? `；其中 ${s.pending} 条数据待回收（待回收 = 飞书未回填播放量与点赞，表中以标签标出）` : ''}。播放量不足 1 万时按实际次数显示；费用仅统计已发布记录</div>
       `
       recBox.querySelectorAll('[data-sort]').forEach((b) => {
         b.onclick = () => {
@@ -1031,18 +1014,17 @@ N. 位置：<内容定位：开场段/优势二段/用药段/结尾段/标题/�
     const kbHits = ((App.State && App.State.knowledge) || []).filter(isProductKnowledge)
     const kbTitles = kbHits.slice(0, 3).map((k) => `《${k.title || '未命名'}》`).join('') + (kbHits.length > 3 ? ` 等 ${kbHits.length} 条` : '')
     const kbField = kbHits.length
-      ? `<label class="inline small" style="cursor:pointer;align-items:flex-start;gap:8px">
-          <input type="checkbox" id="useKb" checked style="margin-top:3px">
-          <span>带入 ${kbHits.length} 条产品资料：${esc(kbTitles)}</span>
-        </label>
-        <p class="field-hint">按标题 / 标签命中产品资料自动带入，用于核对机制、数据、说明书口径；取消勾选则本次不带。</p>`
-      : `<p class="field-hint" style="margin-top:0">知识库里暂无产品资料（标题或标签含「产品 / 说明书 / 机制 / 证据」等会自动带入）。</p>`
+      ? `<div class="field">
+          <label class="field-label">参考知识库</label>
+          <label class="inline small" style="cursor:pointer;align-items:flex-start;gap:8px">
+            <input type="checkbox" id="useKb" checked style="margin-top:3px">
+            <span>带入 ${kbHits.length} 条产品资料：${esc(kbTitles)}</span>
+          </label>
+        </div>`
+      : ''
     main.innerHTML = `
       <div class="page-head">
-        <div>
-          <h1 class="page-title">内容审核</h1>
-          <p class="page-desc">按带药推广版规则 1–11 条审核，重点看三件事：机制/原理讲对没、逻辑顺不顺、衔接自不自然，合规只守底线。改动给能直接念的口语替换句、字数不超原句，常规词不洗，必改项改完直接发。</p>
-        </div>
+        <h1 class="page-title">内容审核</h1>
       </div>
       <div class="grid split-4-6">
         <div class="card">
@@ -1054,43 +1036,26 @@ N. 位置：<内容定位：开场段/优势二段/用药段/结尾段/标题/�
           </div>
           <div class="field">
             <label class="field-label">供应商</label>
-            <input type="text" id="supplier" maxlength="40" placeholder="例如：知微传媒">
+            <input type="text" id="supplier" maxlength="40" placeholder="供应商">
           </div>
-          <div class="field">
-            <label class="field-label">参考知识库</label>
-            ${kbField}
-          </div>
+          ${kbField}
           <div class="field">
             <label class="field-label">内容</label>
             <textarea id="content" placeholder="粘贴脚本或文案全文"></textarea>
-            <p class="field-hint" id="contentHint">支持直接粘贴文本</p>
           </div>
           <div class="field">
-            <label class="field-label">或上传文件</label>
+            <label class="field-label">上传文件（txt / md）</label>
             <input type="file" id="file" accept=".txt,.md,.doc,.docx,.pdf">
-            <p class="field-hint">txt / md 可直接读取；doc、docx、pdf 请粘贴正文</p>
           </div>
           <button class="btn btn-primary" id="btnRun" style="width:100%">开始审核</button>
         </div>
         <div class="card dark">
           <div class="card-label">审核规则 · 带药推广版 1–11 条</div>
-          <div class="stack">
-            <div class="row-between"><span class="small">重点审：1 机制原理 · 2 数据证据 · 3 逻辑结构 · 4 衔接口语</span><span class="tag">质量优先</span></div>
-            <div class="row-between"><span class="small">必改（拦）：1 机制讲错 · 2 数据越界 · 5 承诺恐吓 · 6 患者证言 · 7 导流 · 8 禁忌 · 9 药名错配 · 11 缺固定句</span><span class="tag orange">改后发</span></div>
-            <div class="row-between"><span class="small">可选（不拦）：3/4 仅明显卡顿时提 · 10 默认不列 · 11 时长只在超 90 秒 / 400 字时给压缩方案</span><span class="tag">可发也能投</span></div>
-            <div class="row-between"><span class="small">退回重写：仅全篇机制系统讲错 / 结构崩 / 通篇违规话术</span><span class="tag">门槛高</span></div>
-          </div>
-          <div class="card-foot">默认按抖音审；口播只算台词，1 字≈0.222 秒；改写要口语短句、字数不超原句（补固定句除外），常规词（福音、能、进医保）不改；改动 ≤4 条；有产品资料时自动带入知识库，可取消勾选</div>
           <details class="rule-fold">
-            <summary>查看规则 1–11 条全文</summary>
+            <summary>查看规则全文</summary>
             <pre class="rule-pre">${esc(REVIEW_RULES)}</pre>
           </details>
-          <div class="card deep" style="margin-top:18px;padding:16px">
-            <div class="small" style="color:var(--orange)">⚠ 责任边界</div>
-            <div class="small muted" style="margin-top:8px">
-              AI 意见仅作辅助参考。处方药内容合规风险高，发布前必须由你人工确认。
-            </div>
-          </div>
+          <div class="small muted" style="margin-top:10px">AI 意见仅供参考，发布前请人工确认。</div>
         </div>
       </div>
       ${aiPanel('审核意见')}
@@ -1098,7 +1063,6 @@ N. 位置：<内容定位：开场段/优势二段/用药段/结尾段/标题/�
 
     const tabs = main.querySelectorAll('[data-k]')
     const content = main.querySelector('#content')
-    const hint = main.querySelector('#contentHint')
     const file = main.querySelector('#file')
     const supplier = main.querySelector('#supplier')
     const btnRun = main.querySelector('#btnRun')
@@ -1117,13 +1081,7 @@ N. 位置：<内容定位：开场段/优势二段/用药段/结尾段/标题/�
         kind = b.dataset.k
         tabs.forEach((x) => x.classList.toggle('btn-primary', x === b))
         tabs.forEach((x) => x.classList.toggle('btn-ghost', x !== b))
-        if (kind === '视频') {
-          content.placeholder = '视频请粘贴口播稿与画面文字；AI 无法完整看懂成片'
-          hint.textContent = 'AI 仅审口播稿与画面文字，成片必须你人工过一遍'
-        } else {
-          content.placeholder = `粘贴${kind}全文`
-          hint.textContent = '支持直接粘贴文本'
-        }
+        content.placeholder = kind === '视频' ? '粘贴口播稿与画面文字' : `粘贴${kind}全文`
       }
     })
 
@@ -1181,10 +1139,7 @@ ${text}${kbBlock}
     const month = App.currentMonth()
     main.innerHTML = `
       <div class="page-head">
-        <div>
-          <h1 class="page-title">费用台账</h1>
-          <p class="page-desc">每月只录一次申请金额，花费从飞书费用字段调取，剩余自动算。</p>
-        </div>
+        <h1 class="page-title">费用台账</h1>
         <span class="tag">${month}</span>
       </div>
       <div id="demoSlot"></div>
@@ -1195,7 +1150,6 @@ ${text}${kbBlock}
             <div class="ring" id="ring"><div class="ring-hole" id="ringVal">--</div></div>
             <div>
               <div class="metric sm" id="remainVal">--</div>
-              <div class="card-foot" style="margin-top:6px">申请 − 花费</div>
             </div>
           </div>
         </div>
@@ -1203,14 +1157,13 @@ ${text}${kbBlock}
           <div class="card-label">本月申请</div>
           <div class="metric sm" id="appliedVal">--</div>
           <div class="field" style="margin-top:16px;margin-bottom:10px">
-            <input type="number" id="appliedInput" min="0" step="1000" placeholder="输入申请金额">
+            <input type="number" id="appliedInput" min="0" step="1000" placeholder="申请金额">
           </div>
-          <button class="btn btn-ghost btn-sm" id="btnSaveApplied" style="width:100%">录入申请金额</button>
+          <button class="btn btn-ghost btn-sm" id="btnSaveApplied" style="width:100%">保存</button>
         </div>
         <div class="card deep">
           <div class="card-label">已花费</div>
           <div class="metric sm" id="spentVal">--</div>
-          <div class="card-foot" id="spentFoot">来自飞书本月已发布费用字段</div>
           <button class="btn btn-ghost btn-sm" id="btnRefresh" style="margin-top:16px;width:100%">刷新花费</button>
         </div>
       </div>
@@ -1227,7 +1180,6 @@ ${text}${kbBlock}
     const appliedVal = main.querySelector('#appliedVal')
     const appliedInput = main.querySelector('#appliedInput')
     const spentVal = main.querySelector('#spentVal')
-    const spentFoot = main.querySelector('#spentFoot')
     const supplierRank = main.querySelector('#supplierRank')
     const btnSaveApplied = main.querySelector('#btnSaveApplied')
     const btnRefresh = main.querySelector('#btnRefresh')
@@ -1245,7 +1197,6 @@ ${text}${kbBlock}
       remainVal.classList.toggle('green', remain >= 0)
       appliedVal.textContent = fmtMoney(applied)
       spentVal.textContent = fmtMoney(spent)
-      spentFoot.textContent = hasCost ? '来自飞书本月已发布费用字段' : '数据不全，未参与计算'
     }
 
     async function loadSpend() {

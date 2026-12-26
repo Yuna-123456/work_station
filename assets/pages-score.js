@@ -6,10 +6,7 @@
   App.PAGES.score = function (main) {
     main.innerHTML = `
       <div class="page-head">
-        <div>
-          <h1 class="page-title">供应商评分</h1>
-          <p class="page-desc">从文件柜已有的审核意见、漏更记录、投放数据汇总出草稿，你确认后存档。</p>
-        </div>
+        <h1 class="page-title">供应商评分</h1>
         <button class="btn btn-primary" id="btnGen">生成评分草稿</button>
       </div>
       <div id="demoSlot"></div>
@@ -64,7 +61,6 @@
             <div class="card deep"><div class="card-label">每日记录</div><div class="metric sm">${recordCount}<span class="metric-unit">条</span></div></div>
             <div class="card deep"><div class="card-label">存档总数</div><div class="metric sm">${archives.length}<span class="metric-unit">条</span></div></div>
           </div>
-          <div class="card-foot">素材越全，评分越准。数据不全的供应商会标注并排除计算。</div>
         `
 
         const maxPlay = sup.length ? Math.max(...sup.map((s) => s.play)) : 1
@@ -78,7 +74,6 @@
                 <div class="rank-val">${fmtNum(s.play)}万</div>
               </div>`).join('') : `<div class="empty-state">暂无投放数据</div>`}
           </div>
-          <div class="card-foot">性价比 = 费用 ÷ 播放量，数值越低越划算</div>
         `
       } catch (e) {
         statBox.innerHTML = `<div class="empty-state">汇总失败：${esc(e.message || e)}</div>`

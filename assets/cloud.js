@@ -24,9 +24,9 @@ function unwrap({ data, error }) {
 /* ---------- 三张卡 ---------- */
 
 const CARD_DEFS = [
-  { key: 'background', title: '背景卡', hint: '你是谁、在推什么产品、竞品是谁、发在哪些平台' },
-  { key: 'datarange', title: '数据范围卡', hint: '数据在哪张表、哪些字段、默认看哪段时间' },
-  { key: 'metrics', title: '分析口径卡', hint: '爆款怎么算、评赞比怎么算、审核看哪几个维度' },
+  { key: 'background', title: '背景卡', hint: '你是谁、推什么产品、竞品、平台' },
+  { key: 'datarange', title: '数据范围卡', hint: '数据在哪、默认看哪段时间' },
+  { key: 'metrics', title: '分析口径卡', hint: '爆款、评赞比、审核维度怎么算' },
 ]
 
 async function loadCards() {

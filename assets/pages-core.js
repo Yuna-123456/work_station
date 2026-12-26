@@ -5,19 +5,11 @@ const { toast, esc, fmtDate } = App
 App.PAGES.cards = function (main) {
   main.innerHTML = `
     <div class="page-head">
-      <div>
-        <h1 class="page-title">我的档案</h1>
-        <p class="page-desc">三张卡只需填一次，之后所有工位自动带上，不用再重复交代背景。</p>
-      </div>
+      <h1 class="page-title">我的档案</h1>
     </div>
     <div class="grid grid-3" id="cardGrid"></div>
     <div class="card section-gap">
-      <div class="row-between">
-        <div>
-          <div class="card-label">上下文预览</div>
-          <div class="small muted">这是 AI 每次工作时实际读到的内容</div>
-        </div>
-      </div>
+      <div class="card-label">上下文预览</div>
       <div class="ai-box" id="ctxPreview" style="margin-top:14px"></div>
     </div>
   `
@@ -39,7 +31,6 @@ App.PAGES.cards = function (main) {
       </div>
       <div class="card-label">${def.title}</div>
       <textarea data-key="${def.key}" placeholder="${def.hint}"></textarea>
-      <p class="field-hint">${def.hint}</p>
       <div class="row-between" style="margin-top:14px">
         <span class="small muted" data-status="${def.key}"></span>
         <button class="btn btn-primary btn-sm" data-save="${def.key}">保存</button>
@@ -94,10 +85,7 @@ App.PAGES.archive = function (main, params) {
   const filter = params.type || 'all'
   main.innerHTML = `
     <div class="page-head">
-      <div>
-        <h1 class="page-title">文件柜</h1>
-        <p class="page-desc">所有结果都存这里，按类型筛选，点开看详情。评分草稿也从这里汇总。</p>
-      </div>
+      <h1 class="page-title">文件柜</h1>
       <button class="btn btn-ghost" id="btnScore">生成评分草稿</button>
     </div>
     <div class="inline" id="typeTabs" style="margin-bottom:20px"></div>
@@ -127,7 +115,7 @@ App.PAGES.archive = function (main, params) {
     try {
       const rows = await Cloud.listArchives(filter)
       if (!rows.length) {
-        listBox.innerHTML = `<div class="empty-state">这里还没有内容。去工位做一件事，结果会自动存进来。</div>`
+        listBox.innerHTML = `<div class="empty-state">暂无内容</div>`
         return
       }
       listBox.innerHTML = `

@@ -342,12 +342,6 @@
     setSeg(ui.rankDim, [['supplier', '供应商'], ['platform', '平台'], ['account', '账号']], dim, (v) => { pref.rankDim = v; renderRank() })
     setSeg(ui.rankMetric, [['cpm', '按 CPM'], ['cpe', '按 CPE']], metric, (v) => { pref.rankMetric = v; renderRank() })
     ui.rankTitle.textContent = `${dimLabel} · ${metric.toUpperCase()} 从低到高`
-    const formula = metric === 'cpm'
-      ? 'CPM = 总费用 ÷ 总播放量 × 1000（按发布日期归集到所选时间范围）'
-      : 'CPE = 总费用 ÷ 总互动量（点赞 + 收藏 + 评论，按发布日期归集）'
-    ui.rankFoot.textContent = metric === 'cpm'
-      ? `${formula} · 仅统计费用 > 0 且播放 ≥ 1 万的${dimLabel}，共 ${qualified.length} 个达标；条越短越省（取前 ${top.length}）`
-      : `${formula} · 仅统计费用 > 0 且互动 ≥ 100 的${dimLabel}，共 ${qualified.length} 个达标；条越短越省（取前 ${top.length}）`
 
     if (!top.length) {
       ui.rankBox.innerHTML = `<div class="empty-state">当前筛选下暂无可计算 ${metric.toUpperCase()} 的${dimLabel}（需费用 > 0 且${metric === 'cpm' ? '播放 ≥ 1 万' : '互动 ≥ 100'}）</div>`
@@ -380,8 +374,8 @@
 
   function renderEmpty(pub, rng) {
     const msg = pub && pub.rows && pub.rows.length
-      ? '当前筛选条件下没有记录，试试放宽供应商 / 平台 / 关键词，或切换时间范围。'
-      : `所选时间范围（${rng.label}）内还没有已发布或待发排期记录，试试切换时间范围，或去「数据中心」拉取飞书数据。`
+      ? '当前筛选下暂无记录'
+      : '所选时间范围内暂无数据'
     ui.kpiBox.innerHTML = `<div class="card deep" style="grid-column:1/-1"><div class="empty-state">${esc(msg)}</div></div>`
     ui.trendChart.innerHTML = `<div class="empty-state">暂无可绘制的趋势数据</div>`
     ui.donutBox.innerHTML = `<div class="empty-state">暂无结构数据</div>`
@@ -395,17 +389,13 @@
     ui.trendSub.textContent = rng.label
     ui.donutTitle.textContent = '—'
     ui.rankTitle.textContent = '—'
-    ui.rankFoot.textContent = ''
   }
 
   App.PAGES.overview = function (main) {
     const st = App.slicerState('overview')
     main.innerHTML = `
       <div class="page-head">
-        <div>
-          <h1 class="page-title">内容营销总览</h1>
-          <p class="page-desc">飞书已发布与待发排期一屏看全：KPI、趋势、结构占比与 CPM / CPE 效率排行。切片器切换时间、供应商、平台后全部图表即时重算。</p>
-        </div>
+        <h1 class="page-title">内容营销总览</h1>
         <div class="inline head-actions">
           <a class="btn btn-ghost btn-sm" href="#/data" style="text-decoration:none">数据中心</a>
           <a class="btn btn-ghost btn-sm" href="#/data?tab=analysis" style="text-decoration:none">投放分析</a>
@@ -432,7 +422,6 @@
             <div class="seg" id="donutMetric"></div>
           </div>
           <div id="donutBox" class="ov-chart-body"></div>
-          <div class="card-foot">按当前筛选范围内已发布内容归集；平台维度列出全部平台（费用 / 播放为 0 的为待回收项），供应商维度超过 6 类时尾部合并为「其他」</div>
         </div>
         <div class="card" id="rankCard">
           <div class="card-label">投放效率排行 · <span id="rankTitle"></span></div>
@@ -441,7 +430,6 @@
             <div class="seg" id="rankMetric"></div>
           </div>
           <div id="rankBox" class="ov-chart-body"></div>
-          <div class="card-foot" id="rankFoot"></div>
         </div>
       </div>
     `
@@ -464,7 +452,6 @@
       rankMetric: main.querySelector('#rankMetric'),
       rankTitle: main.querySelector('#rankTitle'),
       rankBox: main.querySelector('#rankBox'),
-      rankFoot: main.querySelector('#rankFoot'),
     }
     const demoSlot = main.querySelector('#demoSlot')
     const session = ui
@@ -505,7 +492,7 @@
       } catch (e) {
         if (ui !== session || seq !== session.seq) return
         toast('总览数据读取失败：' + (e.message || e), true)
-        ui.kpiBox.innerHTML = `<div class="card deep" style="grid-column:1/-1"><div class="empty-state">读取失败，未使用空数据。请刷新或切换筛选重试。</div></div>`
+        ui.kpiBox.innerHTML = `<div class="card deep" style="grid-column:1/-1"><div class="empty-state">读取失败</div></div>`
         ui.trendChart.innerHTML = `<div class="empty-state">读取失败</div>`
         ui.donutBox.innerHTML = `<div class="empty-state">读取失败</div>`
         ui.rankBox.innerHTML = `<div class="empty-state">读取失败</div>`

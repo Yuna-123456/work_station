@@ -130,7 +130,6 @@ function renderNav() {
       <div class="brand-mark">投</div>
       <div>
         <div class="brand-name">投放数据中枢</div>
-        <div class="brand-sub">个人 AI 工作台</div>
       </div>
     </div>
     ${NAV.map(
@@ -145,7 +144,6 @@ function renderNav() {
         )
         .join('')}`
     ).join('')}
-    <div class="nav-foot">V1 · 本地运行</div>
   `
   /* 脚本可用时直接走内存路由（沙箱 iframe 里原生 hash 跳转可能被拦）；
      若监听被环境拦截，<a href> 仍会触发 hashchange 兜底 */

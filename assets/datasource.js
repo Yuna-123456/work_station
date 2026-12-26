@@ -373,7 +373,6 @@
             <span class="live-flag">飞书已接通</span>
             <span class="small muted">${App.esc((meta && meta.source) || '飞书 · 内容营销看板')} · 同步于 ${App.esc(when)}${modeNote}</span>
           </div>
-          <span class="small muted">按筛选条件实时统计</span>
         </div>
         ${statLine}
         ${rangeLine}
@@ -390,7 +389,7 @@
             <span class="demo-flag">演示数据</span>
             <span class="small muted">${App.esc(error || '飞书数据未接通')}</span>
           </div>
-          <span class="small muted">在 WorkBuddy 里说「同步飞书数据」后这里会显示真实数据</span>
+          <span class="small muted">在对话里说「同步飞书数据」</span>
         </div>
       </div>`
   }

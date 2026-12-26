@@ -26,14 +26,11 @@ App.PAGES.home = function (main) {
   main.innerHTML = `
     <div class="topbar">
       <div class="greet">${greeting()}</div>
-      <div class="small muted">让重复的事自动发生</div>
     </div>
 
     <div class="banner banner-image">
       <div class="banner-content">
-        <span class="banner-tag">个人 AI 工作台</span>
         <h2 class="banner-title">投放数据中枢</h2>
-        <p class="banner-sub">背景说一次就生效，结果做完就留存。三张卡与知识库在后台待命。</p>
       </div>
       <div class="banner-clock">
         <div class="clock" id="clock">--:--</div>
@@ -43,7 +40,7 @@ App.PAGES.home = function (main) {
 
     <div class="quick section-gap">
       <span class="quick-bolt">⚡</span>
-      <input type="text" id="ideaInput" placeholder="想到什么随手记一笔，回车存入文件柜" maxlength="500">
+      <input type="text" id="ideaInput" placeholder="随手记一笔" maxlength="500">
       <button class="btn btn-primary btn-sm" id="ideaBtn">记下来</button>
     </div>
 
@@ -120,7 +117,6 @@ App.PAGES.home = function (main) {
             <span class="tag ${has ? 'green' : ''}">${has ? '已填' : '未填'}</span></div>`
         }).join('')}
       </div>
-      <div class="card-foot">填好后，所有工位自动带上，不用重复交代</div>
     `
     ctxBox.querySelector('#toCards').onclick = () => App.go('cards')
   }
@@ -135,7 +131,7 @@ App.PAGES.home = function (main) {
       const recent = rows.slice(0, 5)
       if (!recent.length) {
         recentBox.innerHTML = `<div class="card-label">最近存档</div>
-          <div class="empty-state">还没有存档。做一件事，结果会自动存进来。</div>`
+          <div class="empty-state">暂无存档</div>`
         return
       }
       recentBox.innerHTML = `
